@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bruker-plane-finder"
+version = "0.2.1"
+description = "Match a two-photon reference image to a calibrated Z-stack"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8", "scipy>=1.10", "tifffile>=2023.7", "matplotlib>=3.7", "PyQt6>=6.5"]
+
+[project.optional-dependencies]
+connected = ["pywin32>=306; sys_platform == 'win32'"]
+
+[project.scripts]
+plane-finder = "plane_finder.__main__:main"
+
+plane-finder-connected = "plane_finder.__main__:connected"
+
+[tool.setuptools.packages.find]
+where = ["src"]
