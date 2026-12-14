@@ -63,7 +63,7 @@ def ome_size(pixels, axis):
     return float(value) * {"µm": 1, "um": 1, "nm": 0.001, "mm": 1000}[unit]
 
 
-def read_input(name, stack=False, xy=None, step=None):
+def read_input(name, stack=False, xy=None, step=None, *, native=False):
     path = Path(name)
     size = depths = dz = None
     if stack and path.suffix.lower() == ".xml":
@@ -124,4 +124,4 @@ def read_input(name, stack=False, xy=None, step=None):
             raise ValueError(
                 "Need at least three uniformly spaced planes in acquisition order."
             )
-    return data.astype("f"), float(size), depths
+    return (data if native else data.astype("f")), float(size), depths

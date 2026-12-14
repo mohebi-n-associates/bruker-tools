@@ -1,6 +1,6 @@
 # Plane Finder · Operator guide
 
-**Version 0.4.1** · Prairie View and offline analysis
+**Version 0.5.0** · Prairie View and offline analysis
 
 Use this guide at the microscope or with saved recordings. Follow the steps in each section, then check the calculations against the exported numbers.
 
@@ -11,6 +11,8 @@ Use this guide at the microscope or with saved recordings. Follow the steps in e
 | How thick and tilted is the fluorescent layer? | Z-stack alone | [Measure the slab](#measure-the-slab) |
 | How much does brightness change across the image? | Z-stack alone | [Check field uniformity](#check-field-uniformity) |
 | What is a calibration TIFF and what does it measure? | Z-stack plus a uniform fluorescent reference | [Calibrate the field](#calibrate-the-field) |
+| Which planes give the best coverage and detail? | Completed Z-stack | [Imaging Optimization](#optimize-an-imaging-session) |
+| Has the layer changed between sessions? | Two comparable Z-stacks | [Repeat stack](#compare-a-repeat-stack) |
 | Can I use the image displayed in Prairie View? | A live local PrairieLink connection on Windows | [Import a snapshot](#import-a-snapshot) |
 
 ## Start here
@@ -206,6 +208,101 @@ Open **Slab Geometry…** with the tissue Z-stack. After the analysis finishes, 
 - The file must contain one grayscale page of the same pixel dimensions as the stack. If OME X or Y pixel sizes are present, the app checks them within approximately 0.1%. Verify missing metadata yourself.
 - All values must be finite and every tile mean must be positive. The program rejects unsigned integers at the data type maximum. A lower-bit-depth detector can clip below that maximum, for example at 4095 inside a 16-bit TIFF.
 - The app cannot verify the sample's homogeneity, optical settings, orientation or dark subtraction. Verify these independently. Save before changing **Minimum contrast**. Reanalysis clears the loaded calibration.
+
+## Optimize an imaging session
+
+**Start with the question you want to answer.** To revisit the same structures, use **Find plane** with a reference. To choose a new imaging depth, load only a completed stack and open **Slab Geometry → Imaging Optimization…**. Wait for the maps to appear. Check the usable tile count, geometry warnings and **Scan quality** before interpreting coverage.
+
+The worked example uses the November 25 IM-1146 Z-series 015, channel 2, with 193 planes at 1 µm spacing in an 860 × 860 µm field. At minimum contrast 100, 220 of 256 tiles pass the geometry checks. If geometry fails, check the calibration, signal range and whether the scan crosses both edges of the fluorescent band. The optimization window requires a successful fit.
+
+### Plan one or several planes
+
+1. Set **Local signal** to **90%**. This asks how much of the field stays near its own peak brightness. Each usable tile counts equally, including dimmer areas.
+2. Set **Planes** to **2** and click **Update**. The best single plane remains visible for comparison. Read the frame numbers and gap in the lower right. XML gives stage Z and TIFF gives signed distance from the first frame.
+3. Read the map. Each color identifies the strongest selected frame at that location. Gray means no selected frame reaches threshold. White marks excluded tiles.
+4. Try **80%** and update again. Check how sensitive the recommendation is to this choice. A changed setting clears the previous result until you update.
+
+![Plane planner. The two dashed lines select frames 50 and 71. Orange tiles favor the higher Z frame.](docs/images/planner.png)
+
+| Choice at 90% | Coverage | Interpretation |
+|---|---:|---|
+| Frame 54 | 141/220 (64.1%) | Best acquired single plane |
+| Frames 50 and 71 | 214/220 (97.3%) | Stage Z 1981.725 and 2002.725 µm, separated by 21 µm |
+| Virtual plane centered at 59 | 208/220 (94.5%) | Predicted coverage at the fitted slope |
+
+**How coverage works.** The app uses the smoothed, baseline-subtracted tile profiles from [Measure the slab](#measure-the-slab). Each tile's peak equals one. At each frame it counts tiles at or above the chosen fraction and divides by the usable count. Combined coverage counts a tile once if any planned frame qualifies. Adding individual percentages would double-count overlap.
+
+The app evaluates every single frame and every distinct pair. For three through eight planes it starts with the winning pair and adds the frame giving the greatest combined coverage at each step. This greedy extension can miss a better global combination. Ties favor the higher mean of each tile's strongest selected signal, then acquisition order. Even when coverage has stopped improving, the table includes the requested number of distinct frames. Compare smaller plans before spending acquisition time on extra planes. Timing, minimum spacing and focus travel limits depend on the rig.
+
+### Simulate leveling and inspect roughness
+
+Open **Virtual tilt**. Set **Fitted slope** to **0%** and update for a flat control. Try **50%**, then **100%** to follow the fitted layer. Negative values reverse the gradient. The control scales both slopes together, so the displayed angle equals the arctangent of the scaled gradient magnitude with the selected sign. It does not move the stage.
+
+![Virtual tilt. The matched display range lets you compare the acquired and resliced images. Residuals and prediction errors appear below.](docs/images/virtual.png)
+
+For each possible center frame, Plane Finder adds the scaled fitted Z offset at every tile center, converts it using the signed step, and linearly interpolates the tile profiles along Z. Samples outside the scan fail coverage. The best center maximizes coverage with the same tie rule as the single plane. The preview separately interpolates **raw pixels** at their own fitted depths. White gaps indicate missing data. The preview uses the acquired slice's 1st and 99.8th percentiles as display limits for both images.
+
+In this example, the 2.70° reslice gives **118 candidate spots** over the common area versus **94** on frame 54. This comparison includes a change of center depth. Interpolation, background and sampling can also change the count. Check the exported image before interpreting any apparent gain. A virtual slice cannot predict the optics of a new physical acquisition.
+
+**Is the layer curved?** Each residual is measured midpoint minus fitted midpoint. Their root mean square (RMS) describes roughness around the plane, here 4.80 µm. To check whether curvature predicts unseen areas, the app divides the 16 × 16 grid into sixteen blocks of 4 × 4 tiles. It leaves each block out in turn and fits two least-squares models on the remaining tiles. The quadratic adds X², XY and Y² to the plane. It pools squared prediction errors over held-out tiles and takes the square root. If a fit lacks independent data the comparison is unavailable. Here the plane scores 5.23 µm and the quadratic 5.37 µm. The extra curvature terms do not improve prediction.
+
+### Check candidate cells and sharpness
+
+Choose **Cell visibility**. Enter an approximate **Spot diameter** in µm and update. Check whether the circles follow the bright structures you care about. Try nearby diameters. If the circles follow vessel borders or debris, avoid using this count to choose a plane.
+
+![Cell visibility. At 12 µm diameter, frame 60 has the most candidates and the highest detail score. The shaded region marks the fitted signal decline.](docs/images/visibility.png)
+
+- **Candidate spots.** Subtract two Gaussian-blurred images, with standard deviations σ and 2σ. Here σ is diameter divided by four times µm/pixel, with a 0.7 pixel minimum. Use a common cutoff equal to the larger of zero and the 99.7th percentile of sampled filter responses. Sampling takes every fourth row and column and every max(1, floor(frame count / 40)) frames starting with the first. Keep local maxima strictly above cutoff in a square of radius 1.5σ rounded to at least one pixel. Omit that border and merge adjoining maxima. The virtual comparison excludes areas within eight σ of missing pixels from both counts.
+- **Density.** Divide detections per slice by the full field area in mm². Frame 60 has 99 candidates across 0.7396 mm², or 133.9/mm². The same cell can appear on multiple slices. Avoid summing these counts as a population estimate.
+- **Sharpness.** Smooth each frame with a one-pixel Gaussian and measure the standard deviation of its Laplacian. Larger values indicate stronger fine detail. Brightness and noise can influence this score.
+- **Apparent attenuation.** Take the whole-frame mean at each depth and subtract the minimum of that curve. Starting at the peak, fit the natural log of the remaining signal against distance traveled until just before the first value below half height. The fit requires at least four samples and a crossing. Here frames 58–104 give about −0.0152 per µm. The acquisition direction, tissue boundaries and labeling influence this slope. It cannot isolate optical attenuation.
+
+### Inspect scan quality and motion
+
+Open **Scan quality**. If you know the maximum recorded detector value, enter it under **Pixel ceiling** and update. **Auto** uses the integer file type's maximum. For example, a 16-bit TIFF can store 65535 even if the instrument clips earlier. Floating-point images require an explicit limit. A zero percentage at the file limit alone cannot establish that the detector stayed linear.
+
+![Scan quality. Check the noise and stripe curves against intensity, then inspect jumps and the clipping percentage.](docs/images/quality.png)
+
+| Readout | Calculation and interpretation |
+|---|---|
+| At ceiling | Percentage of pixels at or above the selected value per frame. Review the worst frames. |
+| Boundary tiles | Tiles passing contrast whose normalized signal is at least half height at either endpoint. Their bands may extend beyond the scan. |
+| Noise | Subtract the one-pixel Gaussian blur. Multiply the median absolute deviation of this residual by 1.4826. Fine structures also contribute. |
+| Stripe score | Compute the standard deviation of residual row means and of column means. Plot the larger value. Compare peaks with neighboring raw images. |
+| Apparent motion | Subtract a four-pixel Gaussian blur, apply a Hann window and use phase correlation between consecutive images. Convert XY displacement to µm. Reject nonfinite estimates, response below 0.1 or shifts above one quarter of either image dimension. Positive X goes right and positive Y goes down. |
+
+### Find vessel-like landmarks
+
+Open **Landmarks**. Look for a distinctive branch or bend that is also clear in the mean projection. Confirm it in individual frames. The motion plot sums accepted XY steps along Z, starting a new track after each gap. A slow trend can arise from oblique anatomy, changing focus or accumulated registration error. There is no independent measurement of stage drift.
+
+![Landmarks. The dark curved structure near the lower left also appears in the colored ridge overlay.](docs/images/landmarks.png)
+
+The app averages the stack and searches for dark linear valleys at Gaussian scales of 4 and 10 µm, each at least one pixel. Sobel second derivatives form a Hessian. At each scale the score is the larger eigenvalue minus twice the absolute smaller eigenvalue, multiplied by the squared scale in pixels and clipped at zero. The map retains the larger response across scales and highlights values above the 98th percentile. Shadows, cracks and gaps in labeling can also give a response.
+
+### Compare a repeat stack
+
+1. Choose **Compare stack…** and select a second completed Z-series XML or grayscale stack TIFF. Use the same field, orientation, channel, image dimensions and XY pixel size. A time series lacks the required depth information.
+2. For TIFF, enter the pixel size and signed Z step, or leave a value at zero to use metadata. Check the scan direction. Both stacks must pass geometry at the same contrast cutoff.
+3. Inspect **Repeat stack**. Check the filename, XY shift, common tile count and maps. Check the landmarks independently before interpreting a local change.
+
+![Simulated repeat, created by shifting the November stack five frames and adding a local bump of up to eight frames. This is a software check, not a second acquisition.](docs/images/repeat.png)
+
+The app uses the same phase correlation checks on mean projections to estimate translation. Components below 0.05 pixel are treated as zero to avoid losing edge tiles to numerical jitter. It interpolates repeat midpoint and width at shifted original tile centers and requires at least 16 shared usable tiles. Each stack's first plane defines its own zero. The median repeat-minus-original midpoint difference is the reported ΔZ. Subtracting it reveals local changes. Width differences retain their median.
+
+The simulation recovered a median shift of 5.5 µm and the localized bump. The median includes the bump's contribution. Rotation, distortion, altered fluorescence or a change in mounting angle can mimic deformation. This analysis supports translation only.
+
+### Save an optimization report
+
+Click **Save report…** and select a parent directory. Open the new timestamped folder. It contains a PNG per available tab, the float TIFFs `virtual.tif`, `projection.tif` and `ridges.tif`, plus four measurement files.
+
+| File | What to use |
+|---|---|
+| `analysis.json` | Source paths, calibration, geometry, settings, plan, spot and repeat summaries |
+| `frames.csv` | One-based frames, calibrated Z, acquired and virtual coverage fractions, appearance scores, clipping, XY steps, tracks and phase response |
+| `tiles.csv` | Centered XY coordinates, strongest qualifying frame (0 below threshold, NaN excluded), roughness residuals and optional repeat changes |
+| `candidates.csv` | One-based acquired frame and zero-based pixel row and column for each spot |
+
+Keep the JSON alongside the TIFFs for scale and orientation. A field calibration TIFF does not alter these measurements. Export each setting separately if you want to compare plans.
 
 ## Import a snapshot
 

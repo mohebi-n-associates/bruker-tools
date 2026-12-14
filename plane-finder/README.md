@@ -8,6 +8,16 @@ Match a reference image to a two-photon Z-stack on the same tissue. Choose
 **Offline** for saved files or **Connected** for read-only local PrairieLink
 imports. Neither mode moves hardware, starts acquisitions or changes settings.
 
+## Imaging Optimization in 0.5.0
+
+Choose **Slab Geometry → Imaging Optimization…** with a completed stack.
+Plan one to eight planes, simulate leveling, inspect roughness, candidate
+cell density, detail, apparent decay, clipping, stripes, motion and vessel-like
+landmarks. Compare a second calibrated stack for changes in layer position
+and width. Save the plots, TIFFs and measurement tables separately from the
+geometry report. See the [worked example](TUTORIAL.md#optimize-an-imaging-session)
+and [implementation plan](OPTIMIZATION.md).
+
 ## Run
 
 On this lab Mac, double-click **Plane Finder.command**. It looks for a local

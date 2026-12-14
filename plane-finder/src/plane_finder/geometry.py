@@ -29,13 +29,14 @@ class Geometry:
     calibration: Field | None = None
 
 
-def analyze_stack(path, xy=None, step=None, threshold=100):
-    result = measure(*read_input(path, stack=True, xy=xy, step=step), threshold)
+def analyze_stack(path, xy=None, step=None, threshold=100, *, retain=False):
+    data, pixel, depths = read_input(path, stack=True, xy=xy, step=step, native=True)
+    result = measure(data, pixel, depths, threshold)
     result.summary.update(
         stack=str(path),
         z_origin="stage" if Path(path).suffix.lower() == ".xml" else "first plane",
     )
-    return result
+    return (result, data) if retain else result
 
 
 def measure(stack, pixel, depths, threshold=100):

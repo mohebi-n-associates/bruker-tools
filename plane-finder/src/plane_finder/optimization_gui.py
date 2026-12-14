@@ -1,0 +1,205 @@
+"""On-demand stack exploration inside Slab Geometry."""
+
+from datetime import datetime
+from pathlib import Path
+from PyQt6 import QtWidgets as Q, QtCore as C
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from . import theme
+from .optimization import analyze, plan, compare
+from .optimization_view import TABS, draw, export
+
+
+def calculate(g, raw, previous, diameter, ceiling, threshold, count, slope):
+    if (
+        previous is None
+        or diameter != previous.summary["diameter_um"]
+        or ceiling != previous.summary["input_ceiling"]
+    ):
+        previous = analyze(g, raw, diameter, ceiling)
+        previous.summary["input_ceiling"] = ceiling
+    return previous, plan(previous, threshold, count, slope)
+
+
+class OptimizationDialog(Q.QDialog):
+    def __init__(self, parent, worker, g, raw):
+        super().__init__(parent)
+        self.g, self.raw = g, raw
+        self.scan = self.repeat = self.result = None
+        self.setWindowTitle("Imaging Optimization")
+        self.resize(
+            C.QSize(1200, 900).boundedTo(
+                parent.screen().availableGeometry().size() * 0.95
+            )
+        )
+        self.worker = worker(self)
+        self.worker.done.connect(self.display)
+        outer = theme.workspace(self)
+        top = theme.header(outer, "Imaging Optimization", Path(g.summary["stack"]).name)
+        self.load = Q.QPushButton("Compare stack…")
+        self.load.clicked.connect(self.compare)
+        top.addWidget(self.load)
+        self.save = Q.QPushButton("Save report…")
+        self.save.setObjectName("primary")
+        self.save.clicked.connect(self.write)
+        top.addWidget(self.save)
+        layout = theme.body(outer)
+        self.controls, bar = theme.panel(layout, Q.QHBoxLayout)
+
+        def integer(title, lo, hi, value, suffix=""):
+            bar.addWidget(theme.label(title, "label"))
+            spin = Q.QSpinBox()
+            spin.setRange(lo, hi)
+            spin.setValue(value)
+            spin.setSuffix(suffix)
+            spin.valueChanged.connect(self.invalidate)
+            bar.addWidget(spin)
+            return spin
+
+        self.threshold = integer("Local signal", 1, 100, 90, " %")
+        self.count = integer("Planes", 1, min(8, len(raw)), 2)
+        self.slope = integer("Fitted slope", -100, 200, 100, " %")
+        self.slope.setToolTip(
+            "Virtual reslice only. 0% is flat, 100% follows the fitted plane."
+        )
+        self.diameter = integer("Spot diameter", 1, 200, 12, " µm")
+        self.ceiling = integer("Pixel ceiling", 0, 2147483647, 0)
+        self.ceiling.setSpecialValueText("Auto")
+        self.ceiling.setToolTip(
+            "Auto uses the integer storage limit. Enter the known detector ceiling for lower bit depths."
+        )
+        self.run = Q.QPushButton("Update")
+        self.run.clicked.connect(self.start)
+        bar.addWidget(self.run)
+        self.tabs = Q.QTabBar()
+        for title in TABS:
+            self.tabs.addTab(title)
+        self.tabs.setTabEnabled(5, False)
+        self.tabs.currentChanged.connect(self.render)
+        layout.addWidget(self.tabs)
+        _, surface = theme.panel(layout)
+        self.canvas = FigureCanvasQTAgg(Figure(figsize=(11, 7)))
+        self.canvas.setMinimumSize(925, 540)
+        self.canvas.setSizePolicy(
+            Q.QSizePolicy.Policy.Ignored, Q.QSizePolicy.Policy.Ignored
+        )
+        surface.addWidget(self.canvas, 1)
+        self.caption = theme.label("")
+        self.caption.setWordWrap(True)
+        surface.addWidget(self.caption)
+        self.start()
+
+    def invalidate(self):
+        self.result = None
+        for widget in (self.tabs, self.save, self.load):
+            widget.setEnabled(False)
+        self.canvas.figure.clear()
+        self.canvas.draw_idle()
+        self.caption.setText("Select Update to apply the new settings.")
+
+    def start(self):
+        self.invalidate()
+        self.submit(
+            calculate,
+            (
+                self.g,
+                self.raw,
+                self.scan,
+                self.diameter.value(),
+                self.ceiling.value(),
+                self.threshold.value() / 100,
+                self.count.value(),
+                self.slope.value() / 100,
+            ),
+        )
+
+    def submit(self, fn, args):
+        if self.worker.isRunning():
+            return
+        self.controls.setEnabled(False)
+        self.tabs.setEnabled(False)
+        self.save.setEnabled(False)
+        self.load.setEnabled(False)
+        self.worker.calculate = fn
+        self.worker.params = args
+        self.caption.setText("Analyzing stack…")
+        self.worker.start()
+
+    def display(self, value):
+        self.controls.setEnabled(True)
+        if not isinstance(value, str):
+            if self.worker.calculate is compare:
+                self.repeat = value
+                self.tabs.setTabEnabled(5, True)
+                self.tabs.setCurrentIndex(5)
+            else:
+                self.scan, self.result = value
+        for widget in (self.tabs, self.save, self.load):
+            widget.setEnabled(self.result is not None)
+        if isinstance(value, str):
+            self.caption.setText(value)
+        else:
+            self.render()
+
+    def render(self):
+        if self.result is None:
+            return
+        tab = self.tabs.currentIndex()
+        draw(self.canvas.figure, tab, self.scan, self.result, self.repeat)
+        self.canvas.draw_idle()
+        notes = [
+            "White tiles are excluded. Dashed lines mark planned frames. Pairs use exhaustive search, then additional frames are selected greedily.",
+            f"Simulated reslice at the selected slope. Spot comparison uses {self.result[0]['common_fraction']:.1%} common area. Missing samples are white.",
+            "Bright spots are candidates. Check the circles against image features. Signal decay includes labeling and changes in tissue composition.",
+            "Auto uses the integer storage maximum. Enter your detector limit for clipping. Shifts can reflect anatomy. Missing steps failed registration.",
+            "Dark linear features are potential landmarks. Confirm vessel identity independently.",
+            "Repeat minus original after XY translation. ΔZ uses each stack’s first frame as origin. Check orientation and overlap.",
+        ]
+        if tab == 5:
+            notes[5] = Path(self.repeat[0]["path"]).name + " · " + notes[5]
+        self.caption.setText(notes[tab] + " " + " ".join(self.g.summary["warnings"]))
+
+    def compare(self):
+        path, _ = Q.QFileDialog.getOpenFileName(
+            self, "Choose repeat stack", "", "Z-stack (*.xml *.tif *.tiff)"
+        )
+        if not path:
+            return
+        xy = step = None
+        if Path(path).suffix.lower() != ".xml":
+            # Offer explicit overrides for uncalibrated repeat TIFF files.
+            xy, ok = Q.QInputDialog.getDouble(
+                self, "Repeat TIFF", "µm/pixel (0 uses metadata)", 0, 0, 10000, 7
+            )
+            if not ok:
+                return
+            step, ok = Q.QInputDialog.getDouble(
+                self,
+                "Repeat TIFF",
+                "Signed Z step in µm (0 uses metadata)",
+                0,
+                -10000,
+                10000,
+                6,
+            )
+            if not ok:
+                return
+        self.submit(compare, (self.scan, path, xy or None, step or None))
+
+    def write(self):
+        path = Q.QFileDialog.getExistingDirectory(
+            self, "Save a new optimization folder in…"
+        )
+        if path:
+            folder = Path(path) / datetime.now().strftime("Optimization-%Y%m%d-%H%M%S")
+            try:
+                export(folder, self.scan, self.result, self.repeat)
+                Q.QMessageBox.information(self, "Saved", str(folder))
+            except Exception as exc:
+                Q.QMessageBox.warning(self, "Save failed", str(exc))
+
+    def reject(self):
+        if not self.worker.isRunning():
+            super().reject()
+        else:
+            self.caption.setText("Wait for analysis to finish before closing.")
