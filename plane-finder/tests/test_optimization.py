@@ -7,6 +7,7 @@ import numpy as np
 import tifffile
 
 from plane_finder.geometry import measure
+from plane_finder.leveling import Orientation, level
 from plane_finder.optimization import (
     analyze,
     choose,
@@ -96,7 +97,15 @@ class OptimizationTest(unittest.TestCase):
             export(folder, self.scan, plan(self.scan), repeat)
             info = json.loads((folder / "analysis.json").read_text())
             self.assertEqual(info["repeat"], d)
-            self.assertEqual(len(list(folder.glob("*.png"))), 6)
+            self.assertEqual(info["leveling"]["tiles"], d["common_tiles"])
+            self.assertIsNone(info["leveling"]["correction"])
+            self.assertAlmostEqual(
+                info["leveling"]["before"]["tilt_deg"],
+                info["leveling"]["after"]["tilt_deg"],
+                delta=0.3,
+            )
+            self.assertTrue((folder / "Leveling.png").exists())
+            self.assertEqual(len(list(folder.glob("*.png"))), 7)
             self.assertEqual(len((folder / "frames.csv").read_text().splitlines()), 66)
             self.assertEqual(tifffile.imread(folder / "virtual.tif").shape, (96, 128))
             with self.assertRaises(FileExistsError):
@@ -125,6 +134,16 @@ class OptimizationTest(unittest.TestCase):
             win = OptimizationDialog(geom, Worker, geom.result, geom.raw)
             finish(win)
             self.assertFalse(win.tabs.isTabEnabled(5))
+            win.tabs.setCurrentIndex(6)
+            win.right.setCurrentIndex(1)
+            win.down.setCurrentIndex(3)
+            win.zsign.setCurrentIndex(1)
+            self.assertFalse(win.confirm.isEnabled())
+            win.down.setCurrentIndex(2)
+            win.confirm.click()
+            self.assertIsNotNone(win.orientation())
+            win.angle.setValue(45)
+            self.assertIsNone(win.orientation())
             win.count.setValue(8)
             win.slope.setValue(0)
             self.assertFalse(win.save.isEnabled())
@@ -136,3 +155,54 @@ class OptimizationTest(unittest.TestCase):
             geom.threshold.setText("10")
             self.assertFalse(geom.optimize.isEnabled())
             geom.close()
+
+    def test_orientation(self):
+        np.testing.assert_allclose(
+            Orientation("Front", "Right", True).transform([1, 2]), [2, 1]
+        )
+        np.testing.assert_allclose(
+            Orientation("Right", "Front", True, 90).transform([1, 2]), [-2, 1]
+        )
+        np.testing.assert_allclose(
+            Orientation("Right", "Back", False).transform([1, 2]), [-1, 2]
+        )
+        with self.assertRaises(ValueError):
+            Orientation("Left", "Right", True).transform([1, 2])
+        self.assertIsNone(level(self.g, 0.9)["correction"])
+        axes = Orientation("Right", "Front", True)
+        result = level(self.g, 0.9, orientation=axes)
+        self.assertLess(result["correction"]["right_relative_to_left_deg"], 0)
+        self.assertGreater(result["correction"]["front_relative_to_back_deg"], 0)
+        reverse = measure(self.raw[::-1], 2.0, self.depth[::-1])
+        self.assertAlmostEqual(
+            level(reverse, 0.9, orientation=axes)["correction"][
+                "right_relative_to_left_deg"
+            ],
+            result["correction"]["right_relative_to_left_deg"],
+        )
+        self.assertAlmostEqual(
+            result["original_full_field_prediction"],
+            plan(self.scan)[0]["virtual_coverage"],
+        )
+
+    def test_level_repeat(self):
+        axes = Orientation("Right", "Front", True)
+        g = self.g
+        diff = -0.5 * (g.plane - g.summary["center_um"])
+        repeat = (
+            {"path": "half.tif", "warnings": []},
+            diff,
+            np.zeros_like(diff),
+            g.profiles[:, g.valid],
+        )
+        report = level(g, 0.9, repeat, axes)
+        self.assertAlmostEqual(
+            report["after"]["gradient"][0], 0.5 * report["before"]["gradient"][0]
+        )
+        self.assertIsNotNone(report["correction"])
+        np.copyto(diff, -g.mid)
+        self.assertIsNone(level(g, 0.9, repeat, axes)["correction"])
+        diff[:] = 0.0
+        diff[6:] = np.nan
+        small = (*repeat[:3], g.profiles[:, np.isfinite(diff)])
+        self.assertIsNone(level(g, 0.9, small, axes)["correction"])

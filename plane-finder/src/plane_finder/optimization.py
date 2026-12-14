@@ -199,6 +199,19 @@ def analyze(g, raw, diameter=12, ceiling=0):
     )
 
 
+def reslice_scores(g, slope):
+    scores = g.profiles[:, g.valid]
+    s = g.summary
+    # Search all integer center frames along the fitted slope. Out-of-stack
+    # tiles fail coverage and stay in the denominator.
+    offset = slope * (g.plane[g.valid] - s["center_um"]) / s["step_um"]
+    frames = np.arange(len(scores))[:, None] + offset
+    virtual = map_coordinates(
+        scores, [frames, np.broadcast_to(np.arange(len(offset)), frames.shape)], order=1
+    )
+    return virtual
+
+
 def plan(scan, threshold=0.9, count=2, slope=1.0):
     g = scan.geometry
     s = g.summary
@@ -209,13 +222,7 @@ def plan(scan, threshold=0.9, count=2, slope=1.0):
     assignment[g.valid] = np.where(
         selected.max(0) >= threshold, selected.argmax(0) + 1, 0
     )
-    # Search all integer center frames along the fitted slope. Out-of-stack
-    # tiles fail coverage and stay in the denominator.
-    offset = slope * (g.plane[g.valid] - s["center_um"]) / s["step_um"]
-    frames = np.arange(len(scores))[:, None] + offset
-    virtual = map_coordinates(
-        scores, [frames, np.broadcast_to(np.arange(len(offset)), frames.shape)], order=1
-    )
+    virtual = reslice_scores(g, slope)
     center = choose(virtual, threshold, 1)[0]
     _, h, w = scan.stack.shape
     y, x = np.indices((h, w), dtype=float)
@@ -295,9 +302,13 @@ def compare(scan, path, xy=None, step=None):
     offset = np.nanmedian(diff)
     change = diff - offset
     width = np.where(mask, aligned(other.thickness) - g.thickness, np.nan)
+    # Preserve normalized repeat profiles on the original tile grid so a
+    # threshold change can update the paired measurements without reloading.
+    profiles = np.stack([aligned(p)[mask] for p in other.profiles])
     return (
         dict(
             path=str(path),
+            warnings=other.summary["warnings"],
             dx_um=dx * pixel,
             dy_um=dy * pixel,
             response=r,
@@ -309,4 +320,5 @@ def compare(scan, path, xy=None, step=None):
         ),
         change,
         width,
+        profiles,
     )

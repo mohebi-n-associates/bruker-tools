@@ -5,6 +5,7 @@ import numpy as np
 import tifffile
 from matplotlib.figure import Figure
 from matplotlib.colors import ListedColormap
+from .leveling import draw_level, level
 from .plot_style import metrics, style_axes
 
 TABS = (
@@ -14,6 +15,7 @@ TABS = (
     "Scan quality",
     "Landmarks",
     "Repeat stack",
+    "Leveling",
 )
 COLORS = [
     "#d8e3e9",
@@ -28,7 +30,11 @@ COLORS = [
 ]
 
 
-def draw(fig, tab, scan, result, repeat=None):
+def draw(fig, tab, scan, result, repeat=None, orientation=None):
+    if tab == 6:
+        return draw_level(
+            fig, level(scan.geometry, result[0]["threshold"], repeat, orientation)
+        )
     fig.clear()
     g = scan.geometry
     s, c = g.summary, scan.curves
@@ -255,7 +261,7 @@ def draw(fig, tab, scan, result, repeat=None):
             {"X": c["track_x_um"], "Y": c["track_y_um"]},
         )
     else:
-        d, delta, width = repeat
+        d, delta, width = repeat[:3]
         metrics(
             fig,
             [
@@ -276,12 +282,13 @@ def draw(fig, tab, scan, result, repeat=None):
             ax.set_ylabel("Tiles", fontsize=9)
 
 
-def export(folder, scan, result, repeat=None):
+def export(folder, scan, result, repeat=None, orientation=None):
     folder.mkdir()
     g = scan.geometry
     info, assigned, image, tilted = result
     summary = dict(
-        version="0.5.0",
+        version="0.6.0",
+        leveling=level(g, info["threshold"], repeat, orientation),
         geometry=g.summary,
         analysis=scan.summary,
         plan=info,
@@ -335,7 +342,9 @@ def export(folder, scan, result, repeat=None):
         ("projection", scan.projection),
     ]:
         tifffile.imwrite(folder / (name + ".tif"), data)
-    for i, title in enumerate(TABS[: 6 if repeat else 5]):
+    for i, title in enumerate(TABS):
+        if i == 5 and repeat is None:
+            continue
         fig = Figure(figsize=(11, 7))
-        draw(fig, i, scan, result, repeat)
+        draw(fig, i, scan, result, repeat, orientation)
         fig.savefig(folder / (title + ".png"), dpi=150)

@@ -8,7 +8,12 @@ Match a reference image to a two-photon Z-stack on the same tissue. Choose
 **Offline** for saved files or **Connected** for read-only local PrairieLink
 imports. Neither mode moves hardware, starts acquisitions or changes settings.
 
-## Imaging Optimization in 0.5.0
+## Imaging Optimization in 0.6.0
+
+Open the [Leveling assistant](TUTORIAL.md#level-the-preparation) for a digital
+level, manual orientation calibration and a before/after comparison on shared
+tiles. Verify image axes and Z sign on the rig before using relative edge
+adjustments. The fitted layer can differ from the physical mounting surface.
 
 Choose **Slab Geometry → Imaging Optimization…** with a completed stack.
 Plan one to eight planes, simulate leveling, inspect roughness, candidate
