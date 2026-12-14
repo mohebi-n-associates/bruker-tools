@@ -1,4 +1,6 @@
 import sys
+from functools import partial
+from .optimization_gui import OptimizationDialog
 from datetime import datetime
 from pathlib import Path
 from PyQt6 import QtWidgets as Q, QtCore as C
@@ -32,7 +34,7 @@ class GeometryDialog(Q.QDialog):
             )
         )
         self.worker = Worker(self)
-        self.worker.calculate = analyze_stack
+        self.worker.calculate = partial(analyze_stack, retain=True)
         self.worker.done.connect(self.display)
         self.worker.finished.connect(lambda: self.run.setEnabled(True))
         outer = theme.workspace(self)
@@ -54,6 +56,9 @@ class GeometryDialog(Q.QDialog):
         self.save = Q.QPushButton("Save geometry…")
         self.save.clicked.connect(self.write)
         self.save.setObjectName("primary")
+        self.optimize = Q.QPushButton("Imaging Optimization…")
+        self.optimize.clicked.connect(self.open_optimization)
+        top.addWidget(self.optimize)
         top.addWidget(self.save)
         modes = Q.QHBoxLayout()
         bar.addLayout(modes)
@@ -82,7 +87,14 @@ class GeometryDialog(Q.QDialog):
         surface.addWidget(self.canvas, 1)
         self.start()
 
+    def open_optimization(self):
+        dialog = OptimizationDialog(self, Worker, self.result, self.raw)
+        dialog.exec()
+        dialog.deleteLater()
+
     def clear(self):
+        self.raw = None
+        self.optimize.setEnabled(False)
         self.result = None
         self.save.setEnabled(False)
         self.load_flat.setEnabled(False)
@@ -110,7 +122,8 @@ class GeometryDialog(Q.QDialog):
         if isinstance(result, str):
             self.caption.setText(result)
             return
-        self.result = result
+        self.result, self.raw = result
+        self.optimize.setEnabled(True)
         self.save.setEnabled(True)
         self.views.setEnabled(True)
         self.load_flat.setEnabled(True)
