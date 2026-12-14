@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plane Finder · Operator guide</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#122f41;--teal:#006962;--gray:#405f70;--line:#d4e2e7}
+body{margin:0;background:#f2f6f8;color:var(--ink);font:16px/1.62 system-ui,sans-serif}
+nav{position:fixed;inset:0 auto 0 0;width:250px;background:var(--ink);padding:36px 16px;color:white;overflow:auto}
+nav strong{display:block;padding:0 12px 22px;font-size:21px}
+nav ul{list-style:none;margin:0;padding:0}
+nav>ul>li>ul{margin-top:8px;border-top:1px solid #335467;padding-top:8px}
+nav a,nav a:visited{display:block;padding:8px 12px;color:#d8e7ed;font-size:14px;text-decoration:none;border-radius:6px}
+nav a.active,nav a:hover{background:#225060;color:#abffeb}
+nav small{display:block;margin:24px 12px;color:#bad5de}
+main{margin-left:250px;padding:3vw 5vw 8vw;background:white;max-width:1300px}
+h1,h2,h3{line-height:1.18;letter-spacing:-.025em;text-wrap:balance;scroll-margin-top:14px}
+h1{font-size:clamp(29px,3.5vw,51px);margin:0 0 .35em}
+h2{font-size:31px;color:var(--teal);border-top:2px solid #cfe6e4;padding-top:28px;margin:54px 0 20px}
+h3{margin:34px 0 14px;font-size:22px}
+a{color:var(--teal);text-underline-offset:3px}
+li+li{margin-top:.45em}
+main li{padding-left:5px}
+main li::marker{color:var(--teal);font-weight:700}
+figure{margin:24px 0}
+img{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--line);cursor:zoom-in}
+figcaption{padding:9px 3px;font-size:14px;line-height:1.5;color:var(--gray)}
+table{width:100%;border-collapse:collapse;margin:24px 0;font-size:15px;line-height:1.5;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:12px;vertical-align:top;text-align:left;overflow-wrap:anywhere}
+th{background:#e6f4f2;color:var(--teal)}
+td:first-child{font-weight:600;width:25%}
+tr:nth-child(even){background:#f7fafb}
+code{background:#edf3f6;border-radius:4px;font-size:.92em;overflow-wrap:anywhere}
+dialog{max-width:98vw;max-height:98vh;padding:0;border:0;border-radius:8px}
+dialog::backdrop{background:#071e2edb}
+dialog img{width:auto;max-width:96vw;max-height:95vh;cursor:zoom-out}
+dialog button{position:fixed;right:15px;top:12px;border:1px solid var(--line);border-radius:20px;background:white;color:var(--ink);padding:8px 14px;cursor:pointer}
+@media(max-width:960px){nav{position:static;width:100%;padding:16px}nav ul ul{display:flex;flex-wrap:wrap;align-items:baseline}nav strong,nav small{display:none}nav a{font-size:13px;padding:4px 8px}main{margin:0;padding:30px 4vw}th,td{padding:7px;font-size:14px}}
+@media print{nav,dialog{display:none}main{margin:0;padding:0}body{font-size:10pt}table{font-size:9pt}figure,tr{break-inside:avoid}h2{break-before:page;margin-top:0}h3{break-after:avoid}img{object-fit:contain;max-height:58vh}}
+</style>
+</head>
+<body>
+<nav aria-label="Guide contents"><strong>Plane Finder</strong>$toc$<small>Select a snapshot to enlarge it. Press Esc to return.</small></nav>
+<main>$body$</main>
+<dialog aria-label="Enlarged illustration"><button type="button">Close</button></dialog>
+<script>
+const dlg=document.querySelector('dialog');
+document.querySelectorAll('main img').forEach(img=>{
+  img.tabIndex=0;
+  img.setAttribute('role','button');
+  img.setAttribute('aria-label','Enlarge '+img.alt);
+  img.onclick=()=>{
+    const copy=new Image();
+    copy.src=img.src;
+    copy.alt=img.alt;
+    dlg.append(copy);
+    dlg.showModal();
+  };
+  img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+});
+dlg.onclick=()=>dlg.close();
+dlg.onclose=()=>dlg.querySelector('img')?.remove();
+const links=Array.from(document.querySelectorAll('nav a'));
+function update(){
+  const active=links.filter(a=>document.getElementById(a.hash.slice(1))?.getBoundingClientRect().top<110).pop()||links[0];
+  links.forEach(a=>a.classList.toggle('active',a===active));
+}
+window.addEventListener('scroll',update,{passive:true});
+window.addEventListener('load',update);
+</script>
+</body>
+</html>

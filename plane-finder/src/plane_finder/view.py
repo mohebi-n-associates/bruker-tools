@@ -1,4 +1,5 @@
 from pathlib import Path
+from .plot_style import metrics, style_axes
 import json
 import numpy as np
 import tifffile
@@ -36,7 +37,7 @@ class Plot:
             fig.text(
                 0.065, 0.862, " ".join(r.summary["warnings"]), color="#9a4c12", size=9
             )
-        chart = self.chart = fig.add_axes([0.07, 0.575, 0.90, 0.25 if report else 0.38])
+        chart = self.chart = fig.add_axes([0.07, 0.62, 0.90, 0.205 if report else 0.33])
         for i, color, name in [
             (0, "#007975", "Intensity"),
             (1, "#c45721", "Structure"),
@@ -46,12 +47,20 @@ class Plot:
                 np.arange(1, len(r.stack) + 1),
                 r.scores[:, i],
                 color=color,
+                lw=2,
                 label=f"{name}   {k + 1}  ({r.scores[k, i]:.3f})",
             )
-            chart.scatter(k + 1, r.scores[k, i], color=color)
+            chart.scatter(
+                k + 1,
+                r.scores[k, i],
+                color=color,
+                edgecolors="white",
+                linewidths=1,
+                s=55,
+                zorder=4,
+            )
         chart.set(xlim=(1, len(r.stack)), ylabel="Pearson r", xlabel="Z frame")
-        chart.grid(alpha=0.15)
-        chart.spines[["top", "right"]].set_visible(False)
+        style_axes(chart)
         chart.legend(fontsize=9, frameon=False, loc="best")
         self.mark = chart.axvline(1, color="#254669", ls=":")
         self.axes = [
@@ -82,7 +91,7 @@ class Plot:
             ax.clear()
             ax.imshow(img, cmap="gray", vmin=0, vmax=1)
             ax.set_axis_off()
-            ax.set_title(title, size=10, weight="bold")
+            ax.set_title(title, size=10, weight="bold", color="#16364b")
         if oblique and np.ptp(r.depth_map) > 1:
             lines = self.axes[0].contour(
                 r.depth_map, levels=5, colors="#66ffe5", linewidths=0.85
@@ -94,25 +103,28 @@ def draw_map(fig, r):
     """Return the reference axes so a click can select a recorded plane."""
     s = r.summary
     ink = "#16364b"
-    fig.text(
-        0.05,
-        0.913,
-        f"Best frame {s['intensity_frame']}   /   Tilt {s['tilt_deg']:.2f}°   /   ΔZ {s['span_um']:.1f} µm",
-        size=17,
-        weight="bold",
-        color=ink,
+    metrics(
+        fig,
+        [
+            ("Best frame", str(s["intensity_frame"])),
+            ("Fitted range", f"{s['min_frame']:.1f}–{s['max_frame']:.1f}"),
+            ("Center", f"{s['center_frame']:.1f}"),
+            ("Tilt", f"{s['tilt_deg']:.2f}°"),
+            ("ΔZ", f"{s['span_um']:.1f} µm"),
+        ],
     )
     fig.text(
         0.05,
-        0.85,
-        f"Fitted frames {s['min_frame']:.1f}–{s['max_frame']:.1f}     ·     Center {s['center_frame']:.1f}     ·     {r.ref.shape[1] * r.pixel:.0f} × {r.ref.shape[0] * r.pixel:.0f} µm overlap",
-        size=11,
+        0.808,
+        f"Predicted Z frame    ·    {r.ref.shape[1] * r.pixel:.0f} × {r.ref.shape[0] * r.pixel:.0f} µm overlap",
         color=ink,
+        size=11,
+        weight="bold",
     )
     ax = fig.add_axes([0.035, 0.14, 0.425, 0.61])
     ax.imshow(stretch(r.ref), cmap="gray", vmin=0, vmax=1)
     ax.set_axis_off()
-    ax.set_title("Predicted Z frame on the reference", color=ink, pad=10)
+
     if np.ptp(r.depth_map) > 0.1:
         low, high = s["min_frame"], s["max_frame"]
         levels = np.linspace(low, high, 7)[1:-1]
@@ -153,8 +165,7 @@ def draw_map(fig, r):
         chart.set(
             xlabel="Tilt along fitted direction (°)", ylabel="Structural Pearson r"
         )
-        chart.grid(alpha=0.15)
-        chart.spines[["top", "right"]].set_visible(False)
+        style_axes(chart)
     else:
         chart.set_axis_off()
         chart.text(0.5, 0.5, "No resolved tilt direction", ha="center")

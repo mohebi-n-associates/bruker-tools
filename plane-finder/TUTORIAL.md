@@ -1,89 +1,251 @@
-# Find the same imaging plane across sessions
+# Plane Finder · Operator guide
 
-**Plane Finder 0.2.1 · Operator tutorial**
+**Version 0.4.1** · Prairie View and offline analysis
 
-Use a previous recording as a reference and find the closest acquired slice in a new Z-stack. You can do the entire comparison in **Offline** mode. Plane Finder reads files and displays a recommendation. The operator controls focus and acquisition in Prairie View.
+Use this guide at the microscope or with saved recordings. Follow the steps in each section, then check the calculations against the exported numbers.
 
-The screenshots use IM-1146’s **November 27 reference** and **November 25 stack** to reproduce a known match. For routine imaging, use the earlier reference and today's stack. The example stage coordinates belong only to that historical scan.
+| Your question | What to load | Where to go |
+|---|---|---|
+| Which acquired slice matches my earlier recording? | Reference mean and completed Z-stack | [Match a plane](#match-a-plane) |
+| Do cells at opposite edges match different slices? | Same two inputs | [Explore relative tilt](#explore-relative-tilt) |
+| How thick and tilted is the fluorescent layer? | Z-stack alone | [Measure the slab](#measure-the-slab) |
+| How much does brightness change across the image? | Z-stack alone | [Check field uniformity](#check-field-uniformity) |
+| What is a calibration TIFF and what does it measure? | Z-stack plus a uniform fluorescent reference | [Calibrate the field](#calibrate-the-field) |
+| Can I use the image displayed in Prairie View? | A live local PrairieLink connection on Windows | [Import a snapshot](#import-a-snapshot) |
 
-## 1. Load the two files
+## Start here
 
-Launch **Plane Finder**. On Windows, open `.venv\Scripts\plane-finder.exe` from the installed project. On the lab Mac, open **Plane Finder.command**. Stay in **Offline**.
+**Windows rig.** Choose **Applications → Plane Finder** in Prairie View. The window opens on demand. A completed scan stays on disk until you select it. Start in **Offline** mode for all saved-file workflows, including calibration.
 
-![Offline controls with the reference and Z-series XML loaded](docs/images/inputs.png)
+**Lab Mac.** Double-click `Plane Finder.command`. The same analysis works without Prairie View.
 
-1. Click **Browse…** beside **Reference**. Choose a registered mean TIFF from the same animal, field and channel. The example uses the November 27 TSeries 010 file `suite2p/plane0/stable_images.npz`. Keep `registration_notes.json` beside it. A multipage reference TIFF is averaged without motion correction.
-2. Click **Browse…** beside **Z-stack**. Select the completed **ZSeries XML** alongside the original TIFFs. Avoid the voltage recording XML. A single grayscale multipage TIFF also works, but its depth is relative to the first page.
-3. Leave the three fields on **Auto** when metadata is available. For an uncalibrated TIFF, enter its own µm/pixel in the corresponding row. For a stack without depth metadata, supply the signed µm/step. Different zooms are fine. Use each file's actual pixel size.
-4. Leave **Estimate tilt** checked and click **Find plane**.
+![The two main actions are Find plane for two inputs and Slab Geometry for one stack.](docs/images/welcome.png)
 
-## 2. Check the recommended frame
+**If the menu item is missing**, install the package following the Windows roadmap. In Prairie View, open **Tools → Actions… → Application Menu Extensions**. Add an action named **Plane Finder**, select the installed `.venv\Scripts\plane-finder.exe`, leave **Arguments** blank and save. Leave Plane Finder unassigned to scan triggers. Menu integration and physical hardware reads still need confirmation on the rig.
 
-![Frame 76 is the peak of both curves. The overlay compares the registered reference with the acquired slice.](docs/images/match.png)
+### Three files with different jobs
 
-**Start with the overlay on the right.** Follow the dark curved vessel on the left of the field, then compare the cluster of bright cells near the center. The reference is magenta and the stack is green. Shared bright structures look white or gray. Paired green and magenta edges can indicate displacement. A brightness change alone can also produce color.
+| File | Choose this | What Plane Finder reads |
+|---|---|---|
+| **Reference** | A registered grayscale mean TIFF of the cells you want to revisit, or `stable_images.npz` | A single image. Multiple TIFF pages are averaged equally without motion correction. The NPZ uses `mean` and reads the pixel size from the neighboring `registration_notes.json`. |
+| **Z-stack** | The completed ZSeries XML alongside its TIFFs, or one grayscale multipage TIFF | The XML provides page order and measured stage coordinates. A TIFF alone gives depth relative to its first page. Use one channel, square pixels and evenly spaced planes. |
+| **Calibration TIFF** | One background-subtracted grayscale image of a homogeneous fluorescent standard | A separate measurement of the instrument's spatial response. Load it inside Slab Geometry. A tissue mean belongs in **Reference**. |
 
-Read the two curves together. Teal compares pixel intensities. Orange emphasizes local structures. In this example both peak at **frame 76 of 193** with correlations of **0.909** and **0.860**. The frame count starts at 1. Stage Z comes from that frame's XML entry.
+**Coordinates.** Frames start at 1. X increases to the right and Y toward the bottom. A positive Z difference means a larger Z coordinate. Check what that means on your rig. For example, frame 76 is 75 steps from the first plane. At a step of −1 µm its relative Z would be −75 µm.
 
-**Before accepting a match**, check several landmarks across the field. A broad peak means neighboring slices may be almost equivalent. If the strongest match lies at an endpoint, check the scan direction and whether the scan covered the intended depth. If the peaks disagree or the overlay looks unrelated, recheck the animal, field, channel and calibration.
+**Example data.** The operator screenshots use IM-1146, channel 2. The stack is the November 25 ZSeries ending in 015, with 193 planes at +1 µm spacing. The reference is the November 27 TSeries ending in 010. This deliberately pairs a later mean with an earlier stack to reproduce a known result. For a return visit, use your previous mean with today's stack. Historical stage coordinates belong only to the original acquisition.
 
-## 3. Compare other slices
+## Match a plane
 
-Click the curve or drag the bottom slider. First inspect frames 75 and 77. Then try frame 108 to see a larger mismatch.
+### Load and align the images
 
-![The vertical marker and middle panel show frame 108 while the recommendation stays at frame 76](docs/images/compare.png)
+1. Click **Browse…** beside **Reference**. Check the animal, field and channel. For the example, select the November 27 copy under `Imaging` and then `suite2p/plane0/stable_images.npz`.
+2. Beside **Z-stack**, select `ZSeries-11252026-1319-015.xml`. Keep the original TIFF files beside it. Avoid the voltage recording XML.
+3. Leave the calibration fields on **Auto** when the files provide physical units. Otherwise enter each image's own µm/px. For a plain stack TIFF also supply the signed µm/step. The scan XML always supplies its own Z positions.
+4. Check **Estimate tilt** and click **Find plane**.
 
-The **headline** keeps the recommendation. The **vertical marker and middle image title** show the slice under review. In frame 108 the vessel is still visible, but the cellular pattern has changed. Click **Best frame** to return to 76.
+![The two input rows accept different pixel sizes. The stack step belongs to the Z-series.](docs/images/inputs.png)
 
-## 4. Read the tilt and depth range
+### Read the result
 
-Check **Show tilted plane** at the bottom. The cyan contours label the predicted **frame numbers** across the reference. The middle panel now combines information from multiple depths. Uncheck the box or click **Best frame** to return to an acquired slice.
+**Start with the overlay on the right.** Trace the curved dark vessel, then check several bright cells in the center and around the edges. The reference contributes magenta and the stack contributes green. Similar intensities at the same location look gray or white. Paired colored outlines suggest a shift. Differences in brightness can also produce color.
 
-![Tilted reconstruction and cyan depth contours across the common field](docs/images/tilt.png)
+![Both curves peak at frame 76. The middle image shows that acquired slice after alignment.](docs/images/match.png)
 
-| Readout | What it means in this example |
+| Acquired frame | Stage Z (µm) | Intensity r | Structure r |
+|---|---:|---:|---:|
+| 75 | 2006.725 | 0.90906 | 0.85648 |
+| **76** | **2007.725** | **0.90917** | **0.86003** |
+| 77 | 2008.725 | 0.90689 | 0.85711 |
+
+Frame 76 wins by only 0.00010 in intensity correlation over 75. Inspect both slices before deciding. A score of 0.909 is a correlation coefficient, not a 90.9% probability of finding the correct cell.
+
+Click a point on the curve or drag the slider. Try frame 108. The vessel remains recognizable while the cell pattern changes. **Best frame** returns to 76.
+
+![The dotted line and center image follow the slider. The headline retains the recommendation.](docs/images/compare.png)
+
+### How the match is calculated
+
+1. **Scale.** Divide reference µm/px by stack µm/px. Here, 2.29048 ÷ 1.67969 = **1.364×**. Cubic interpolation resizes the reference to the stack's grid. It changes the sampling density without creating new optical detail.
+2. **Structure.** Blur each image twice with Gaussian filters at σ = 1 and 7 stack pixels. Subtract the broader blur from the narrower one. This difference of Gaussians reduces both pixel noise and broad brightness gradients.
+3. **XY translation.** Test up to five filtered reference patches at the center and four offset locations. Each spans 52% of the smaller image dimensions. Skip low-texture patches. OpenCV slides each patch over every filtered slice using zero-mean normalized cross-correlation. The strongest patch match initializes the shift and depth.
+4. **Common crop.** Take the overlapping rectangle and trim a safety margin of at least five pixels. The example retains 466 × 436 pixels, about 783 × 732 µm. Every frame is scored on the same crop.
+5. **Rotation.** Average up to five slices around the initial peak. OpenCV's enhanced correlation coefficient algorithm (ECC) refines the shift and in-plane rotation against that filtered average. This rigid fit allows no shear. If it fails, leaves the usable stack area or exceeds the small-rotation check, Plane Finder keeps the initial translation and shows a warning. In this example the rotation is **−0.41°**. The exported matrix maps cropped reference coordinates into stack pixels.
+6. **Score every slice.** Flatten corresponding pixels into two lists, A and B. Subtract each list's own mean to get a and b. Pearson **r = Σ(a × b) / √[Σ(a²) × Σ(b²)]**. The teal curve uses aligned intensities. The orange curve uses bandpass-filtered images. Constant images have undefined correlation. The largest finite intensity score sets **Best frame**. The structure peak initializes the tilt fit.
+7. **Display.** Each panel maps its own 1st and 99.7th intensity percentiles to black and white and clips the extremes. This contrast stretch affects appearance only. Use the numerical scores to compare depths.
+
+## Explore relative tilt
+
+Check **Show tilted plane**. Read the cyan labels as predicted **frame numbers**. The middle image combines several depths into an oblique reconstruction. Uncheck the box to inspect an acquired slice again.
+
+![The fitted plane crosses lower frame numbers in the upper right and higher ones in the lower left.](docs/images/tilt.png)
+
+Click **Tilt map…** to enlarge the contour map. The fit spans approximately frames **66.8–83.3**. The stack has one micrometer per step, so this represents **16.5 µm** of Z variation across the overlap.
+
+![The orange point marks the fitted tilt. The curve holds center depth and XY alignment fixed.](docs/images/tilt-map.png)
+
+**Try it.** Click a cell near the 81 contour in the lower left. Plane Finder rounds the model's local frame number to the nearest acquired frame and opens it. Check the cell on nearby slices too. The map is a single plane fitted to the field, not a separate search for each cell.
+
+![After a click near contour 81, the middle panel shows frame 81. The global recommendation stays at 76.](docs/images/local-frame.png)
+
+### How the tilt fit works
+
+- **Search volume.** The fit requires at least seven planes, a structural peak of at least 0.30 and at least two frames on either side of that peak. It uses up to 32 neighboring planes in each direction with XY alignment fixed. It smooths the structural stack along Z with a Gaussian of σ = 1.5 frames.
+- **Model.** Normalize horizontal and vertical positions to run from −0.5 to +0.5. At each pixel, the predicted frame is **center + horizontal change × x + vertical change × y**. The center can fall between frames. Linear interpolation samples the stack at fractional depth.
+- **Optimization.** A bounded numerical optimizer, L-BFGS-B, first fits a flat slice and then frees both slopes. It searches a regular subset of pixels to maximize structural correlation. Each axis change is limited to 28 frames or the available span, whichever is smaller. A penalty discourages leaving the volume. A fit crossing the boundary is suppressed. Scores are reevaluated on all pixels. The displayed reconstruction samples aligned intensities without the fitting blur.
+- **Physical angle.** Multiply each fitted frame change by the signed Z step. Divide the two changes by the distances between the first and last pixel centers on each axis to obtain slopes p and q. The angle is **atan(√(p² + q²))** in degrees. The range is **|ΔX| + |ΔY|**, where both terms are changes in Z.
+
+| Result | How to read the IM-1146 example |
 |---|---|
-| Rotation −0.41° | In-plane alignment of the two images. |
-| Tilt 0.88° | Estimated inclination of the matching plane through the volume. |
-| Left → right −8.9 µm | Fitted Z decreases toward the right. |
-| Top → bottom +7.6 µm | Fitted Z increases toward the bottom. |
-| ΔZ 16.5 µm | Estimated difference between the upper-right and lower-left extremes across the 783 × 732 µm overlap. |
-| Center 75.0 | Fitted frame at the center. The best single acquired slice for the whole field is still 76. |
+| Fitted center 75.0 | Depth predicted at the center of the tilted plane. The best single acquired slice across the entire overlap is 76. |
+| Horizontal −8.94 µm, vertical +7.57 µm | Z decreases to the right and increases toward the bottom. The unrounded values give **16.50 µm** corner-to-corner and **0.88°** tilt. |
+| Flat r 0.8635, tilted r 0.8719 | Improvement of about 0.0085 on smoothed structural data. Compare these two scores with each other. The main graph uses different preprocessing. |
+| Orange point and curve | The sweep varies the slope along the fitted direction at a fixed center. Negative angles reverse the direction. The score at zero can differ from the independently optimized flat score. |
 
-**“Tilt sensitive to region”** means the estimate changed when parts of the field were left out or the fit did not improve consistently. Treat the angle and depth range as approximate. Inspect the cells you need to follow. A single focus adjustment cannot remove a depth gradient.
+**Why the warning matters.** The program holds out each quadrant in turn, refits the depth model on the remaining three, and compares flat versus tilted scores in the omitted region. It warns if any gain is zero or negative, or if the slope vector changes by more than half its full-fit magnitude. For this recording the gains were +0.0050, +0.0158, −0.0010 and −0.0152 in upper-left, lower-left, upper-right and lower-right order. The two right-hand regions did not improve. Treat 0.88° as approximate. Verify the cells of interest before choosing focus.
 
-### Explore the best plane for a particular cell
+## Measure the slab
 
-Click **Tilt map…** next to **Show tilted plane**. The larger view shows which Z frame the fitted plane predicts at each location. The upper right is near frame 67 and the lower left near frame 83. The best single frame for the whole image remains 76.
+Use this workflow with a **Z-stack alone**, including on the first visit. It asks how the fluorescent layer sits within the volume. Relative tilt asks which oblique slice matches another image. These two angles can differ.
 
-![Interactive tilt map with numbered Z contours and structural correlation versus angle](docs/images/tilt-map.png)
+1. Leave **Reference** empty. Select the Z-series XML or a calibrated grayscale stack.
+2. Click **Slab Geometry…** beside the Z-stack row. The analysis runs immediately. The main window's **Estimate tilt** checkbox only affects reference matching.
+3. Start with **Minimum contrast** at 100 for this example. To change it, enter a value in the file's intensity units and click **Analyze geometry**. Save first if you have loaded a calibration.
 
-**Click a cell on the map.** Plane Finder closes the map and shows the nearest acquired frame in the main window. For example, clicking near the 81 contour in the lower left brings up frame 81. Compare neighboring slices to check that cell, then click **Best frame** to return to the overall recommendation. Press **Esc** to close the map without selecting a slice.
+![Only the Z-stack row is filled. Slab Geometry opens without a reference.](docs/images/geometry-inputs.png)
 
-The orange dot shows the fitted angle. The curve changes only the slope along the fitted direction, holding the center depth and XY alignment fixed. Zero means a flat slice at that center depth. Negative angles reverse the slope. These are smoothed structural correlations. The contour values come from one fitted plane across the field, so individual cells can differ.
+Inspect the lower panels first. The bright band should lie within the scanned depth. The cyan lines trace the fitted midpoint. The Z axis is expanded for readability. Use the calculated angle rather than the apparent angle on screen.
 
-## 5. Save and verify
+![The November 25 stack gives 2.70° of apparent layer tilt, 43.8 µm of sampled depth range and 66.1 µm mean band width.](docs/images/geometry.png)
 
-Click **Save results…** and choose a destination. Open the new `PlaneFinder-YYYYMMDD-HHMMSS` folder.
+### Follow one tile from intensity to thickness
 
-- **match.png** shows the recommended slice and curves. **correlations.csv** lists each plane. **summary.json** records the transforms, warnings and input paths.
-- **reference.ome.tif** and **best.ome.tif** are aligned crops. A successful tilt fit also produces **tilt.png** and **oblique.ome.tif**. **tilt-map.png** preserves the numbered map. **tilt-curve.csv** contains the angle sweep when the direction is resolved.
+Plane Finder divides the field into **16 × 16 tiles**. In this 512 × 512 image each tile contains 32 × 32 pixels. For each Z plane it averages those pixels. It then smooths the sequence with a Gaussian along Z, using σ = min(4, (number of planes − 1) / 10) frames. Here σ is four frames.
 
-**Saving exports the intensity peak even if you are viewing a different frame.** Record any manual choice in the session notes. On the rig, verify the selected plane against a fresh Prairie View image before recording. Keep the original reference for future comparison.
+![A real tile from IM-1146. The orange points are the first and last samples above half height. The shaded interval is the measured width.](docs/images/tile-profile.png)
 
-## Optional · Import a Prairie View reference on Windows
+| Calculation for row 9, column 9 | Worked result |
+|---|---|
+| Smoothed contrast | Maximum − minimum = 2552.94 − 124.59 ≈ **2428.35** intensity units. |
+| Half-height threshold | Minimum + half the contrast = **1338.76** using unrounded values. This is local to the tile. |
+| Boundaries | First and last sampled planes at or above that threshold occur at **32 and 82 µm** relative to the first plane. |
+| Midpoint and thickness | (32 + 82) / 2 = **57 µm**. Absolute separation = **50 µm**. Count the distance between samples, not the number of included pages. |
+| Residual | Observed midpoint − fitted midpoint = 57 − 64.90 = **−7.90 µm**. This tile appears blue in the residual map. |
 
-**Simulated connection screens.** These are Plane Finder controls rendered on the Mac with a simulated Windows connection state. The sample readout below is synthetic. Hardware communication still needs verification on the acquisition PC.
+**Minimum contrast** decides whether a tile is usable. **Half height** locates the edges of a usable tile. A tile must exceed the contrast cutoff, span at least two qualifying samples and have both ends inside the scan. Gray tiles failed these checks. The fit needs at least 16 usable tiles distributed in two dimensions. Separated peaks can be counted as one wide envelope. Check the sections when a multiple-band warning appears.
 
-1. On the PC running Prairie View with the connected extra installed, select **Connected** or launch `plane-finder-connected.exe`. Click **Read settings** and compare the displayed values with Prairie View. Each read disconnects afterward.
+### Read the maps and sections
 
-![Simulated Connected mode before a read, showing channel and import controls](docs/images/connected.png)
+| Display | Algorithm and interpretation |
+|---|---|
+| Midpoint Z and white contours | Fit **Z = aX + bY + c** by ordinary least squares to all accepted tile centers in µm. Each tile has equal weight. Color shows the measured midpoint and white lines show the plane. The origin is the field center in XY and the first plane in Z. |
+| Horizontal and vertical slopes | The two angles are atan(a) and atan(b). Multiply a by the full field width and b by its height for the signed Z changes. Here they are −20.34 µm and +35.08 µm over 860 µm per axis. |
+| Fluorescence tilt | atan(√(a² + b²)) gives **2.70°**. Separate fits to the first and last half-height surfaces give 2.74° and 2.66°. Similar values support a shared gradient. |
+| Sampled ΔZ vs corner ΔZ | Maximum minus minimum fitted Z at accepted tile centers gives **43.8 µm**. Adding the absolute full-field changes gives **55.4 µm** at the extreme corners. That larger number extrapolates through excluded areas. |
+| Residual map and RMS | Red means higher Z than the fit predicts, blue lower. RMS = √mean(residual²) = **4.8 µm**. Look for broad patterns before interpreting individual tiles. |
+| Plane R² | 1 − variance of residuals / variance of observed midpoints = **0.83**. The plane explains about 83% of midpoint variation. A constant midpoint has no variance, so the app reports n/a. |
+| Band thickness | Absolute axial distance between half-height samples in each accepted tile. Labeling, attenuation, blur and multiple bands can affect it. This scan alone cannot establish the physical cut thickness. |
+| XZ and YZ | Average valid normalized profiles across the middle two tile rows or columns. Each profile is scaled from its own minimum to its maximum. |
+| Steepest slope | Project valid tile centers along increasing fitted Z. At 32 positions average nearby normalized profiles with Gaussian weights of σ = projected span / 30. The panel is omitted when there is no resolved slope. |
 
-2. To save a reference for a future visit, select the active channel and click **Import frame**. Check the orientation against a known saved image. For a square frame with swapped axes, check **Transpose square** and import again.
+## Check field uniformity
 
-![Simulated Ch2 import with the timestamped reference selected and the previous file disabled](docs/images/import.png)
+In **Slab Geometry**, select **Field Uniformity**. Start with the map on the left. The solid box defines the center and the region outside the dashed box defines the border. The cyan cross marks the brightness centroid.
 
-3. **Use Ch2 at 10:20:00** in this example means the imported frame has replaced the file as the active reference. Click **Save TIFF…** before returning to Offline, which clears the in-memory frame.
-4. To match **yesterday's reference against today's stack**, uncheck the timestamped box and confirm the original file is active. Select the completed Z-series XML from disk. Continue with **Find plane**.
+![Tissue brightness across the November 25 field. All 256 tiles contribute to brightness and 220 contribute to the width histogram.](docs/images/uniformity.png)
 
-If PrairieLink is unavailable, use the saved-file workflow in step 1. The current version does not acquire stacks or move the stage.
+**What this scan shows.** The border has 12.8% of the central signal. The top is dimmer than the bottom. The fluorescent width varies less than the brightness. Since tissue composition and optics both affect signal, a dim edge alone cannot identify an illumination fault.
+
+### How the brightness and width numbers are calculated
+
+| Readout | Calculation |
+|---|---|
+| Tissue signal | In each tile use the peak minus the minimum of its smoothed Z profile. Each tile can peak at a different depth. All 256 tiles contribute, even if too dim for the thickness fit. |
+| Relative map | Divide each tile's signal by the median of the central 4 × 4 tiles and multiply by 100. The reference here is 1277.61 intensity units. A zero center makes percentages undefined. |
+| Border / center | Median of the 112 tiles in the outer two rings, counting each corner once. About 163.02 / 1277.61 × 100 = **12.8%**. |
+| Four sides | Median percentage for the outermost two rows or columns on each side. Corners contribute to both adjacent side summaries. Top 6.2%, bottom 10.4%, left 13.8%, right 22.1%. |
+| Horizontal and vertical | Median across each column or each row, respectively. Each profile point includes tiles outside the central box, so its peak can be below 100%. |
+| Radial | Compute distance from the field center to each tile center. Divide the range from zero to the farthest center into ten equal bins. Plot median percentage against mean distance in each occupied bin. |
+| Centroid and offset | Weight each tile center by signal × tile area. Divide weighted position sums by total weight. Here X = +4.2 µm and Y = +57.4 µm. Offset = √(X² + Y²) = **57.6 µm** using unrounded values. |
+| Field CV | 100 × population standard deviation / mean of all tile signals = **80.6%**. CV describes variation, independent of the overall units. |
+| Width histogram | Each accepted tile contributes one width. The orange line is the median, **67 µm**. The mean is **66.1 µm** and population SD is **7.1 µm**. The 10th and 90th percentiles are 57 and 74 µm. Width CV = 100 × SD / mean = **10.8%**. |
+
+## Calibrate the field
+
+**The calibration TIFF is one image of a uniform fluorescent standard.** A spatially uniform sample gives the microscope the same fluorescent material to image across the field. Variation in the recorded image can then reveal the combined response of excitation, optics and detection. Plane Finder cannot isolate laser intensity from detection efficiency.
+
+### Prepare the TIFF
+
+1. Use a homogeneous fluorescent reference compatible with your imaging configuration. Select an area without visible features, dust, bubbles or scratches.
+2. Match the tissue scan's objective, excitation wavelength, zoom, field position, orientation, pixel dimensions, scan settings, detector channel and gain. Confirm the image is linear and unsaturated at the detector's actual bit depth.
+3. If you have repeated frames of the same plane, average them before importing. Subtract a matched dark background in your imaging software. Plane Finder expects that preprocessing to be complete.
+4. Save **one grayscale TIFF page** with numerical intensities intact. Avoid screen captures, color overlays and display contrast adjustments. For the example stack the expected dimensions are **512 × 512** at **1.6796875 µm/px**. Your own scan determines your required values.
+
+### Load and check the calibration
+
+Open **Slab Geometry…** with the tissue Z-stack. After the analysis finishes, click **Load calibration TIFF…** and choose the prepared file. The **Calibration** tab becomes available. If it remains disabled, check the error message and the file requirements below.
+
+![Synthetic calibration example. The upper metrics and brightness profiles describe the calibration image. The width histogram continues to describe the tissue.](docs/images/calibration.png)
+
+**This calibration is simulated.** Its 82.9% border signal and 8.6% field CV demonstrate the display. They are not measurements of the lab microscope. Compare percentages across tabs because the heatmap color scales may differ.
+
+### From one pixel field to a correction grid
+
+![Synthetic calibration TIFF, normalized tile responses and inverse gains. The cyan square marks the same upper-left tile in both maps.](docs/images/flat-example.png)
+
+1. Compute the **mean pixel intensity** for each of the same 256 tiles. A single calibration frame has no Z profile.
+2. Take the median of the central 16 tile means. For the synthetic input it is **1984.94**. The upper-left tile mean is **1363.77**.
+3. Compute each tile's **response (%) = 100 × tile mean / center median**. The upper-left response is **68.7%**. The 82.9% headline summarizes the full border, so it differs from this corner.
+4. Compute **inverse gain = center median / tile mean = 100 / response (%)**. Here 1984.94 / 1363.77 = **1.455×**. A separate correction procedure multiplying this tile's background-subtracted signal by 1.455 would bring its calibration mean near the center value.
+5. The profiles, side percentages, centroid and field CV use the same formulas as the tissue tab, with calibration tile means as the signal. **Save geometry…** exports the grid. Plane Finder leaves the images and matching scores unchanged.
+
+**Before using the gain values**, check for near-zero signals, clipping and abrupt local spikes. A large multiplier also amplifies noise. A smooth calibration profile and a strongly uneven tissue profile indicate that tissue or depth effects deserve investigation. If both profiles show the same asymmetry, repeat the uniform reference measurement and check the imaging setup. Do not use tissue brightness itself as a flat-field correction.
+
+### Why a file can be rejected
+
+- The file must contain one grayscale page of the same pixel dimensions as the stack. If OME X or Y pixel sizes are present, the app checks them within approximately 0.1%. Verify missing metadata yourself.
+- All values must be finite and every tile mean must be positive. The program rejects unsigned integers at the data type maximum. A lower-bit-depth detector can clip below that maximum, for example at 4095 inside a 16-bit TIFF.
+- The app cannot verify the sample's homogeneity, optical settings, orientation or dark subtraction. Verify these independently. Save before changing **Minimum contrast**. Reanalysis clears the loaded calibration.
+
+## Import a snapshot
+
+**Windows only · simulated screenshots.** The following screens use a simulated PrairieLink connection. Both the position and the timestamp are examples. Offline analysis needs no connection.
+
+1. On the acquisition computer, open Prairie View and Plane Finder. Select **Connected** in the top-right mode menu. Click **Read settings** to check XYZ, zoom and pixel size. Each request connects locally and disconnects after reading. A disconnected status after a successful read is expected.
+
+![Connected mode exposes settings and channel controls. Selecting the mode alone makes no hardware request.](docs/images/connected.png)
+
+2. Select the displayed channel and click **Import frame**. The app copies a single frame. For a rectangular image it checks the row and column counts against the scan settings. For a square image, compare an asymmetric landmark with a saved frame. If the axes are swapped, check **Transpose square** and import again.
+
+![The timestamped Ch2 checkbox is selected. The original file path is disabled while this snapshot is active.](docs/images/import.png)
+
+3. To keep the snapshot, click **Save TIFF…** and choose a new filename before leaving Connected mode. The TIFF records the frame and XY calibration. Read-back motor coordinates can differ from the position of an older displayed image.
+4. To compare yesterday's reference with today's stack, **uncheck the timestamped box**. Verify that the previous file is active. Browse to the completed stack on disk and click **Find plane**. Returning to Offline clears the unsaved in-memory snapshot.
+
+## Save and verify
+
+**Which result are you saving?** The main window exports the intensity winner even while the slider displays another slice. Record any manual override separately. The geometry window exports the active analysis and any loaded calibration.
+
+| Button | Output | What to inspect |
+|---|---|---|
+| **Save results…** | `match.png`, `correlations.csv`, `summary.json` | Both peaks, per-frame scores, XY transform, flags and tilt fit. |
+| **Save results…** | `reference.ome.tif`, `best.ome.tif` | Aligned crops with calibrated pixel sizes. |
+| With a tilt fit | `tilt.png`, `oblique.ome.tif`, `tilt-map.png`, `tilt-curve.csv` | Reconstruction and contours. The curve requires a resolved direction. |
+| **Save geometry…** | `geometry.png`, `geometry.json`, `tiles.csv` | Fit, settings, 256 tile rows and the validity mask. Excluded widths are NaN. |
+| With a usable central signal | `field.png`, `field.csv`, `field-profiles.csv` | Tissue brightness by location and profile. |
+| With calibration loaded | `calibration.png`, `calibration.csv`, `calibration-profiles.csv` | Separate reference response. The `inverse_gain` column contains the correction factors. |
+
+Choose a parent folder and open the newly timestamped results directory. Keep the original reference and the acquisition XML with the session records. JSON summaries include source paths. Check them before sharing.
+
+### When to pause
+
+| What you see | What to do |
+|---|---|
+| Weak, inconsistent or edge peak | The structural maximum is below 0.30, the two peaks differ by more than five frames, or either peak is at an endpoint. Verify field, channel and scale. Check scan direction before extending the range. |
+| Translation only | The rotation fit failed or would leave the valid region. Inspect opposite edges for mismatched features. |
+| Missing tilt or boundary warning | The stack lacks support for a fit, or part of the predicted plane leaves the search volume. Use acquired slices and review the Z range. |
+| Too few usable tiles | Check that the scan includes both sides of the band. Change the cutoff only if intensity units warrant it. Filling the map with weak tiles can bias the fit. |
+| Limited coverage or weak planar trend | The app flags fewer than 128 accepted tiles, less than 60% coverage along either axis, or a defined R² below 0.5. Inspect residuals and avoid relying on extrapolated corners. |
+| Multiple bands | More than 10% of accepted tiles contain separated above-threshold samples. The reported width includes the gap. Inspect the side views. |
+
+**Final check.** Confirm several landmarks on a fresh image in Prairie View. Plane Finder provides recommendations and read-only imports. The operator remains responsible for selecting focus and starting acquisition.

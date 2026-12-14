@@ -2,7 +2,7 @@
 
 [Operator tutorial with screenshots](TUTORIAL.md)
 
-**Roadmap · 13 December 2026 · Starting version 0.2.1**
+**Roadmap · 13 December 2026 · Starting version 0.4.1**
 
 The first useful milestone is a reliable recommendation after a routine Prairie View Z-scan. Keep acquisition and movement under the operator's control while validating the match. Develop automation as independently testable additions.
 
@@ -11,7 +11,7 @@ The first useful milestone is a reliable recommendation after a routine Prairie 
 | When | Operator action | What Plane Finder should do |
 |---|---|---|
 | First visit to a field | Save a representative registered mean from a good recording. If unavailable, import and inspect a current frame. | Keep the original reference, a thumbnail, animal, field, date, channel and pixel size. Mark single frames separately from means. |
-| Return visit | In Prairie View, acquire a short Z-series spanning the expected plane. | Open the completed scan automatically. Suggest the last **accepted** reference for this animal, field and channel. Show both dates and thumbnails. Ask the user to choose when identity is ambiguous. |
+| Return visit | In Prairie View, acquire a short Z-series spanning the expected plane. | Wait for the operator to select **Applications → Plane Finder** and browse to the completed scan. Suggest the last **accepted** reference for this animal, field and channel. Show both dates and thumbnails. Ask the user to choose when identity is ambiguous. |
 | Review | Confirm the reference, then click **Find plane**. | Lead with the best acquired frame, today's stage Z when known, and any warning. Show the correlation curve, the two images and the magenta/green overlay. Keep tilt details one click away. |
 | Decide | Inspect matching cells and vessels at the center and edges. Scrub adjacent slices. | Offer **Accept**, **Choose another frame** or **Rescan**. Explain weak or competing peaks, poor overlap and edge peaks. Suggest which end to extend using the actual scan order. |
 | Verify | Use Prairie View to set focus manually and check a fresh image against the reference. | Keep the original reference visible. Record the chosen frame separately from the algorithm's recommendation. |
@@ -21,12 +21,12 @@ The first useful milestone is a reliable recommendation after a routine Prairie 
 
 A single focus position cannot compensate for a tilted field. If the center matches but edges diverge, inspect the depth contours and prioritize the intended region. An oblique reconstruction is a visualization. Avoid presenting it as an acquired slice or a mechanical adjustment.
 
-## What works in 0.2.1
+## What works in 0.4.1
 
 - **Offline** supports saved references, completed Z-stacks, matching, interactive slice review, optional tilt and exports.
 - **Connected** adds one-shot local settings reads and single-frame import through PrairieLink64. The adapter has passed simulated tests only. The stack still comes from disk.
 - **Best frame** returns to the intensity peak. **Save results** exports that peak even when another frame is displayed. Until selection logging is built, record manual choices separately.
-- Automatic reference history, scan completion monitoring, verification scoring, a virtual microscope and hardware commands remain future work. No source changes to Prairie View are planned.
+- Automatic reference history, verification scoring, a virtual microscope and hardware commands remain future work. No source changes to Prairie View are planned.
 
 ## First Windows session
 
@@ -46,7 +46,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\.venv\Scripts\plane-finder.exe
 ```
 
-- [ ] Expect 12 tests for this snapshot. Record failures before continuing. Installation needs a Python package source. The ZIP excludes dependencies, Bruker software and recording data.
+- [ ] Expect 22 tests for this snapshot. Record failures before continuing. Installation needs a Python package source. The ZIP excludes dependencies, Bruker software and recording data.
 - [ ] Select the November 25 IM-1146 ZSeries ending in 015. Choose its scan XML, keeping the original TIFF beside it. Run the two saved means below with tilt enabled. The dates identify the data folders. Match the full acquisition names to avoid confusing copies.
 
 | Reference under IM-1146 | Expected frame | Approximate intensity r |
@@ -58,6 +58,10 @@ Keep `registration_notes.json` next to each mean. The duplicate November 27 fold
 
 **Pass when** both matches reproduce within one slice, the visual landmarks agree and exports reopen. This is a proposed regression check for these recordings only.
 
+- [ ] With only the November 25 ZSeries 015 XML selected, open **Slab Geometry…**. At contrast 100, check for 220 included tiles, approximately 2.70° tilt, 43.8 µm sampled range and 55.4 µm extrapolated range. Verify the saved maps, JSON and 256 CSV rows. The fluorescence slope is separate from the inter-session match.
+
+- [ ] In **Field Uniformity**, confirm the November 25 stack reports 12.8% border signal and 67 µm median fluorescent width. Compare against a separate, matched homogeneous reference using **Load calibration TIFF…**. Archive the calibration settings and inspect the uncorrected profiles. The synthetic tutorial example is not a rig baseline.
+
 ### 2. Commission read-only access
 
 - [ ] Record the installed Prairie View build, objective, rig identifier and channel. Consult the installed help topics *PrairieLink*, *Actions*, *Scripts* and *Script Command Reference*. Confirm PrairieLink64 is installed on the same PC.
@@ -68,14 +72,30 @@ Keep `registration_notes.json` next to each mean. The duplicate November 27 fold
 
 **Pass when** readouts and images agree and failure leaves manual operation intact. If COM registration, calibration or orientation is unclear, use Offline and log the discrepancy.
 
-### 3. Give the operator a Prairie View entry point
+### 3. Configure manual launch only
 
-- [ ] In **Application Menu Extensions**, add **Find imaging plane** targeting the full path returned by `(Resolve-Path .\.venv\Scripts\plane-finder.exe).Path`. Start with Offline. The menu entry alone does not supply a scan.
-- [ ] Define an **After Scan Complete/Playback** action with the same executable and arguments `--stack "<metadata>"`. Test manually from playback with a completed single-channel Z-series, including a path with spaces. Verify the correct XML appears, then select the prior reference and click **Find plane**.
-- [ ] Before enabling automatic launches, add and test a Z-series-only filter or wrapper. Ignore T-series and unrelated XML, wait for complete files with a timeout, and prevent duplicate windows. Confirm behavior on the installed build. Then assign the tested action on the Misc tab for scan completion.
-- [ ] To roll back, remove the scan-completion assignment and use the standalone launcher. No action is needed for ordinary offline work.
+On the Windows acquisition PC, install Plane Finder first. In PowerShell, from the installed project directory, copy the full executable path printed by this command.
 
-**First release target** — an operator can repeat the workflow from playback without a terminal, make a manual focus decision and save a report. A developer can reproduce it from the saved inputs.
+```powershell
+(Resolve-Path .\.venv\Scripts\plane-finder.exe).Path
+```
+
+1. In Prairie View, open **Tools → Actions…** and select **Application Menu Extensions**.
+2. Add an **Action** with the following fields.
+
+| Field | Value |
+|---|---|
+| Name | Plane Finder |
+| Filename | Paste the full path to `plane-finder.exe` |
+| Arguments | Leave blank |
+
+3. Save the action. Leave the **Misc** scan triggers unchanged. If an earlier setup assigned Plane Finder to **After Scan Complete/Playback**, clear only that Plane Finder assignment. Preserve unrelated actions.
+4. Choose **Applications → Plane Finder**. Confirm one separate window opens in Offline mode. Select the reference and completed Z-series XML manually. Switch to **Connected** inside the app only when you want PrairieLink reads.
+5. Close Plane Finder. Confirm it stays closed when the next routine scan finishes. To remove the menu entry, delete only the Plane Finder menu action.
+
+The menu passes no scan path and makes no microscope calls. If the project moves, update **Filename** to the new executable path. This setup follows the local Prairie View manual sections *Tools Menu*, *Actions* and *Applications Menu*. It still needs verification on the rig.
+
+**Pass when** the operator can open Plane Finder from Applications, select both files, review a match and save a report. Acquisitions must never open Plane Finder on their own.
 
 ## Development sequence after the baseline
 
