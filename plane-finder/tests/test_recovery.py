@@ -1,0 +1,169 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+import tifffile
+
+from plane_finder.inputs import read_input
+from plane_finder.reference import suite2p, save_reference, load_reference
+from plane_finder.recovery import recover, tilted_choice
+from plane_finder.recovery_view import export
+
+
+class TestRecovery(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name)
+        y, x = np.indices((96, 96))
+        rng = np.random.default_rng(193)
+        mean = rng.normal(50, 2, x.shape)
+        stats = []
+        for i, j in [
+            (22, 27),
+            (42, 39),
+            (68, 66),
+            (32, 63),
+            (61, 30),
+            (32, 43),
+            (69, 45),
+            (2, 2),
+        ]:
+            d = (y - i) ** 2 + (x - j) ** 2
+            mean += 140 * np.exp(-d / 7)
+            yy, xx = np.where(d < 10)
+            stats.append(dict(ypix=yy, xpix=xx))
+        self.mean = mean.astype("f")
+        np.save(self.p / "stat.npy", stats)
+        np.save(self.p / "iscell.npy", np.array([[1, 0.96], [0, 0.3]] + [[1, 0.7]] * 6))
+        np.save(self.p / "ops.npy", {"meanImg": self.mean})
+        np.save(self.p / "spks.npy", np.arange(8)[:, None])
+        self.ref = suite2p(self.p, 1.5)
+        self.path = self.p / "z.tif"
+        stack = rng.normal(50, 4, (11, 96, 96)).astype("f")
+        stack[5] = np.roll(self.mean, (2, -3), (0, 1))
+        tifffile.imwrite(self.path, stack, photometric="minisblack")
+
+    def test_reference_roundtrip_and_scale(self):
+        folder = self.p / "reference"
+        save_reference(self.ref, folder)
+        with self.assertRaises(FileExistsError):
+            save_reference(self.ref, folder)
+        loaded = load_reference(folder / "reference.npz")
+        np.testing.assert_array_equal(loaded.ids, [0, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(len((folder / "cells.csv").read_text().splitlines()), 8)
+        for path in (folder / "reference.npz", folder / "reference.ome.tif"):
+            mean, p, _ = read_input(path)
+            self.assertEqual(p, 1.5)
+            np.testing.assert_array_equal(mean, self.mean)
+        np.testing.assert_array_equal(loaded.select("High confidence"), [0])
+        np.testing.assert_array_equal(loaded.select("High activity"), [5, 6])
+        np.testing.assert_array_equal(loaded.select("Task IDs", "0, 3"), [0, 2])
+        with self.assertRaises(ValueError):
+            loaded.select("Manual IDs", "1")
+        with self.assertRaises(ValueError):
+            loaded.select("Manual IDs", "0", True)
+
+    def test_curated_order_and_mean(self):
+        np.savez(
+            self.p / "accepted_cells.npz",
+            suite2p_index=self.ref.ids[::-1],
+            cell_ids=np.arange(1, 8),
+            n_events=np.arange(7),
+        )
+        np.savez(self.p / "stable_images.npz", mean=self.mean + 1)
+        (self.p / "registration_notes.json").write_text('{"um_per_px":1.2}')
+        ref = suite2p(self.p)
+        self.assertEqual(ref.pixel_um, 1.2)
+        np.testing.assert_array_equal(ref.mean, self.mean + 1)
+        self.assertEqual(ref.activity[0], 6)
+        self.assertEqual(ref.select("Task IDs", "7", True).item(), 0)
+        np.savez(
+            self.p / "accepted_cells.npz", suite2p_index=[0], cell_ids=[1], n_events=[0]
+        )
+        with self.assertRaises(ValueError):
+            suite2p(self.p)
+
+    def test_recovery_and_export(self):
+        result = recover(self.ref, self.path, 1.5, -2)
+        self.assertEqual(result.summary["frame"], 6)
+        self.assertEqual(result.summary["z_um"], -10)
+        self.assertEqual(result.summary["candidates"], 6)
+        self.assertEqual(result.summary["excluded_suite2p_ids"], [7])
+        self.assertAlmostEqual(result.rows[0]["stack_x_px"], 24, delta=0.6)
+        self.assertAlmostEqual(result.rows[0]["stack_y_px"], 24, delta=0.6)
+        out = self.p / "report"
+        export(result, out)
+        self.assertEqual(json.loads((out / "summary.json").read_text())["frame"], 6)
+        self.assertEqual(len((out / "rois.csv").read_text().splitlines()), 7)
+        np.testing.assert_array_equal(
+            np.load(out / "profiles.npz")["visible"], result.visible
+        )
+        self.assertEqual(read_input(out / "best.ome.tif")[1], 1.5)
+        result = recover(self.ref, self.path, 1.5, 2, "Manual IDs", "2")
+        self.assertEqual(result.summary["assessed"], 1)
+        self.assertEqual(result.summary["angle_deg"], 0)
+
+    def test_tilted_search(self):
+        pts = np.array([(x, y) for x in [0, 50, 100] for y in [0, 100]])
+        visible = np.zeros((17, 6), bool)
+        visible[[6, 6, 8, 8, 10, 10], np.arange(6)] = True
+        self.assertEqual(
+            tilted_choice(visible, visible.astype(float), pts, (101, 101)),
+            ((8, 4, 0), 6),
+        )
+
+    def test_invalid_reference(self):
+        with self.assertRaises(ValueError):
+            suite2p(self.p)
+        self.ref.y[0] = -1
+        with self.assertRaises(ValueError):
+            self.ref.validate()
+        np.savez(self.p / "fake.npz", mean=self.mean)
+        with self.assertRaises(ValueError):
+            load_reference(self.p / "fake.npz")
+
+    def test_gui_reuse(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from plane_finder.gui import Window, RecoveryDialog, Worker, Q
+        from plane_finder.__main__ import analyze
+
+        app = Q.QApplication.instance() or Q.QApplication([])
+        main = Window(
+            SimpleNamespace(
+                reference="",
+                stack=str(self.path),
+                ref_xy=None,
+                stack_xy=1.5,
+                step=2,
+                no_tilt=False,
+                connected=False,
+            ),
+            analyze,
+        )
+        win = RecoveryDialog(main, Worker)
+        save_reference(self.ref, self.p / "saved")
+        win.submit(load_reference, (self.p / "saved/reference.npz",))
+        self.assertTrue(win.worker.wait(5000))
+        app.processEvents()
+        self.assertTrue(win.run.isEnabled())
+        win.run.click()
+        self.assertTrue(win.worker.wait(5000))
+        app.processEvents()
+        self.assertTrue(win.save.isEnabled(), win.status.text())
+        y, x = win.result.masks[0]
+        win.clicked(
+            SimpleNamespace(inaxes=win.canvas.figure.axes[1], xdata=x[0], ydata=y[0])
+        )
+        self.assertEqual(win.tabs.currentIndex(), 1)
+        win.inspector.setCurrentIndex(2)
+        win.tabs.setCurrentIndex(2)
+        win.group.setCurrentIndex(4)
+        self.assertFalse(win.save.isEnabled())
+        self.assertTrue(win.ids.isEnabled())
+        win.close()
+        main.close()

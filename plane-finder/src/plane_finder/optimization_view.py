@@ -287,7 +287,7 @@ def export(folder, scan, result, repeat=None, orientation=None):
     g = scan.geometry
     info, assigned, image, tilted = result
     summary = dict(
-        version="0.6.0",
+        version="0.7.0",
         leveling=level(g, info["threshold"], repeat, orientation),
         geometry=g.summary,
         analysis=scan.summary,

@@ -71,8 +71,10 @@ def read_input(name, stack=False, xy=None, step=None, *, native=False):
     elif not stack and path.suffix.lower() == ".npz":
         with np.load(path, allow_pickle=False) as archive:
             data = archive["mean"]
+            if "roi_version" in archive:
+                size = float(archive["pixel_um"])
         notes = path.with_name("registration_notes.json")
-        if notes.exists():
+        if size is None and notes.exists():
             import json
 
             size = json.loads(notes.read_text(encoding="utf8")).get("um_per_px")

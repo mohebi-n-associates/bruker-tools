@@ -1,6 +1,7 @@
 import sys
 from functools import partial
 from .optimization_gui import OptimizationDialog
+from .recovery_gui import RecoveryDialog
 from datetime import datetime
 from pathlib import Path
 from PyQt6 import QtWidgets as Q, QtCore as C
@@ -278,6 +279,10 @@ class Window(Q.QWidget):
         self.geometry_button.clicked.connect(self.open_geometry)
         self.geometry_button.setObjectName("secondary")
         grid.addWidget(self.geometry_button, 1, 4)
+        self.recovery_button = Q.QPushButton("ROI Recovery…")
+        self.recovery_button.clicked.connect(self.open_recovery)
+        self.recovery_button.setObjectName("secondary")
+        grid.addWidget(self.recovery_button, 2, 4)
         grid.addWidget(theme.label("Z step"), 2, 2, C.Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(1, 1)
         self.surface, display = theme.panel(layout)
@@ -481,6 +486,11 @@ class Window(Q.QWidget):
             self.slider.setEnabled(not self.oblique.isChecked())
             self.plot.select(self.slider.value(), self.oblique.isChecked())
             self.canvas.draw_idle()
+
+    def open_recovery(self):
+        dialog = RecoveryDialog(self, Worker)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_geometry(self):
         if not self.paths[1].text().strip():
