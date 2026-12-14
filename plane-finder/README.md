@@ -1,6 +1,6 @@
 # Plane Finder
 
-[Operator tutorial with screenshots](TUTORIAL.md)
+[Operator guide with screenshots and worked calculations](TUTORIAL.md)
 
 [Windows roadmap and commissioning checklist](WINDOWS_ROADMAP.md)
 
@@ -48,6 +48,76 @@ plane-finder
    common reference crop and aligned best frame. Tilt adds a reconstruction PNG, oblique TIFF, `tilt-map.png` and, when the direction is resolved, `tilt-curve.csv`.
    JSON includes input paths. Review before sharing.
 
+## Slab Geometry · Z-stack only
+
+Click **Slab Geometry…** with a completed Z-stack selected, or click it with
+no files loaded to choose one. No reference or PrairieLink connection is needed.
+The dialog analyzes immediately. Use **Analyze geometry** again after changing
+the contrast threshold. Closing the dialog preserves the previous match.
+
+```sh
+plane-finder --geometry --stack ZSeries.xml --output geometry-report
+plane-finder --geometry --stack stack.tif --stack-xy 1.68 --step -1 --min-contrast 100 --output geometry-reverse
+```
+
+The algorithm divides the image into 16 × 16 tiles. Each mean intensity profile
+is Gaussian smoothed along Z with σ = min(4, (number of planes − 1)/10) frames.
+Contrast is the smoothed maximum minus minimum. Tiles must exceed the selected
+contrast (default 100 native intensity units). The first and last planes at or
+above half the local range define the fluorescent band. Exclude single-plane bands
+and bands touching either stack end. At least 16 valid tiles spanning two axes
+are required. Separated bands in a tile count as one envelope. Check the
+multiple-band diagnostic before interpreting thickness.
+
+Fit an unweighted least-squares plane to the band midpoints in µm, with X to
+the right, Y down and signed Z relative to the first plane. The slope magnitude
+gives the tangent of the tilt. The band thickness is the absolute axial distance
+between half-maximum planes. Sampled ΔZ spans the fitted values at valid tile
+centers. Corner ΔZ extrapolates across the full calibrated field. R² is undefined
+when all midpoints are identical. Residuals are measured minus fitted midpoint.
+The two central tile strips produce the XZ/YZ profiles. The third section pools
+normalized profiles along the plane gradient using Gaussian weights. The
+direction is omitted when the fitted slope is zero.
+
+**Save geometry…** writes a new folder with `geometry.png`, `geometry.json`
+and `tiles.csv`. Tile coordinates are centered on the field. Excluded
+measurements are NaN. Fluorophore distribution, optical attenuation, gain
+changes and field curvature can affect this estimate. It is independent of
+the reference-to-stack tilt fit and cannot determine a mechanical correction.
+
+## Field Uniformity and calibration
+
+Select **Field Uniformity** in the Slab Geometry dialog. The same geometry
+export includes `field.png`, `field.csv`, `field-profiles.csv`, and field and
+thickness metrics in `geometry.json`. If median central contrast is zero,
+relative brightness is undefined and the field files are omitted.
+
+- Tissue signal is smoothed maximum minus minimum over Z for all 256 tiles.
+  Percentages use the median of the central 4 × 4 tiles as 100%. Border median
+  uses the outer two rings once each. Side medians include their corners.
+- Horizontal and vertical profiles are column and row medians. The radial
+  profile uses ten equal-width bins from zero to the furthest tile center,
+  reporting mean radius and median signal for each occupied bin. Centroid
+  weights are signal times tile area. Positive X points right and Y down.
+- CV is population SD divided by the mean, expressed as a percentage.
+  Width statistics use only the tiles accepted by Slab Geometry.
+
+**Load calibration TIFF…** adds a separate response map for a single
+background-subtracted homogeneous sample image. Use the same settings and
+orientation. Image dimensions must match, as must OME pixel sizes when present.
+Each tile must have a positive mean. Check for clipping at the detector's true
+bit depth. This view characterizes combined optical response. It leaves tissue
+and matched-plane measurements unchanged.
+
+```sh
+plane-finder --geometry --stack ZSeries.xml --calibration flat.ome.tif --output field-report
+```
+
+The optional `calibration.png`, `calibration-profiles.csv` and `calibration.csv`
+use tile means in place of tissue contrast. The latter lists a coarse
+inverse gain (central median divided by tile mean). Inspect for near-zero
+signals and artifacts before any independent correction.
+
 ## Connected mode on Windows
 
 On the acquisition PC with 64-bit PrairieLink registered and Prairie View running,
@@ -84,7 +154,30 @@ coordinates, optical zoom and pixel calibration. It is not a live position feed.
 The COM adapter has been tested with a simulated interface only. Confirm the
 readouts, image orientation and pixel scale on the rig before routine use.
 
-## Automation
+## Add Plane Finder to the Prairie View Applications menu
+
+On the Windows acquisition PC, install Plane Finder first. In PowerShell, from the installed project directory, copy the full executable path printed by this command.
+
+```powershell
+(Resolve-Path .\.venv\Scripts\plane-finder.exe).Path
+```
+
+1. In Prairie View, open **Tools → Actions…** and select **Application Menu Extensions**.
+2. Add an **Action** with the following fields.
+
+| Field | Value |
+|---|---|
+| Name | Plane Finder |
+| Filename | Paste the full path to `plane-finder.exe` |
+| Arguments | Leave blank |
+
+3. Save the action. Leave the **Misc** scan triggers unchanged. If an earlier setup assigned Plane Finder to **After Scan Complete/Playback**, clear only that Plane Finder assignment. Preserve unrelated actions.
+4. Choose **Applications → Plane Finder**. Confirm one separate window opens in Offline mode. Select the reference and completed Z-series XML manually. Switch to **Connected** inside the app only when you want PrairieLink reads.
+5. Close Plane Finder. Confirm it stays closed when the next routine scan finishes. To remove the menu entry, delete only the Plane Finder menu action.
+
+The menu passes no scan path and makes no microscope calls. If the project moves, update **Filename** to the new executable path. This setup follows the local Prairie View manual sections *Tools Menu*, *Actions* and *Applications Menu*. It still needs verification on the rig.
+
+## Optional command-line usage
 
 Pass one or both input paths to prefill the GUI. Add `--output` for headless
 analysis into a **new** directory. Use `--no-tilt` for flat matching only.
@@ -93,12 +186,6 @@ analysis into a **new** directory. Use `--no-tilt` for flat matching only.
 plane-finder --reference mean.tif --ref-xy 2.29048 --stack ZSeries.xml --output results
 plane-finder --reference mean.tif --ref-xy 1.68 --stack scan.tif --stack-xy 1.68 --step 1
 ```
-
-On a Windows rig, the installed environment's `Scripts\plane-finder.exe` is
-the offline target (use `plane-finder-connected.exe` for Connected mode) for a Prairie View **Application Menu Extensions** action.
-For **After Scan Complete/Playback**, use arguments `--stack "<metadata>"`
-with a completed Z-series. Test first in playback. These launch paths have
-not been verified on the microscope. The package does not configure Prairie View.
 
 ## Interpreting results
 
@@ -132,3 +219,12 @@ not been verified on the microscope. The package does not configure Prairie View
 After installation, run `python -m unittest discover -s tests -v`.
 Synthetic tests exercise known plane, scale, rotation, tilt, reversed Z,
 metadata validation and export. Do not commit acquisition data.
+
+### Build the offline operator guide
+
+Run this in `plane-finder/` with Pandoc 3 installed. The HTML embeds the
+screenshots and opens locally without a server.
+
+```sh
+pandoc -f gfm+implicit_figures -t html5 --standalone --embed-resources --toc --toc-depth=2 --template=docs/tutorial.html TUTORIAL.md -o "Plane Finder Tutorial.html"
+```

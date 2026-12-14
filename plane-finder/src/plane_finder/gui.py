@@ -4,6 +4,9 @@ from pathlib import Path
 from PyQt6 import QtWidgets as Q, QtCore as C
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from .geometry import analyze_stack, draw_geometry, export_geometry
+from .uniformity import draw_field, add_calibration
+from . import theme
 from .prairie import read_local
 from .view import draw_map, Plot, details, headline, export
 
@@ -18,33 +21,185 @@ class Worker(C.QThread):
             self.done.emit(str(exc) or type(exc).__name__)
 
 
+class GeometryDialog(Q.QDialog):
+    def __init__(self, parent, params):
+        super().__init__(parent)
+        self.params = params
+        self.setWindowTitle("Slab Geometry · " + Path(params[0]).name)
+        self.resize(
+            C.QSize(1180, 880).boundedTo(
+                parent.screen().availableGeometry().size() * 0.94
+            )
+        )
+        self.worker = Worker(self)
+        self.worker.calculate = analyze_stack
+        self.worker.done.connect(self.display)
+        self.worker.finished.connect(lambda: self.run.setEnabled(True))
+        outer = theme.workspace(self)
+        top = theme.header(outer, "Slab Geometry", Path(params[0]).name)
+        layout = theme.body(outer)
+        _, bar = theme.panel(layout)
+        row = Q.QHBoxLayout()
+        bar.addLayout(row)
+        row.addWidget(theme.label("Minimum contrast", "label"))
+        self.threshold = Q.QLineEdit("100")
+        self.threshold.setMaximumWidth(100)
+        self.threshold.textChanged.connect(self.clear)
+        row.addWidget(self.threshold)
+        row.addWidget(theme.label("intensity units"))
+        self.run = Q.QPushButton("Analyze geometry")
+        self.run.clicked.connect(self.start)
+        row.addWidget(self.run)
+        row.addStretch()
+        self.save = Q.QPushButton("Save geometry…")
+        self.save.clicked.connect(self.write)
+        self.save.setObjectName("primary")
+        top.addWidget(self.save)
+        modes = Q.QHBoxLayout()
+        bar.addLayout(modes)
+        self.views = Q.QTabBar()
+        for label in ("Slab Geometry", "Field Uniformity", "Calibration"):
+            self.views.addTab(label)
+        self.views.currentChanged.connect(self.render)
+        modes.addWidget(self.views)
+        modes.addStretch()
+        self.load_flat = Q.QPushButton("Load calibration TIFF…")
+        self.load_flat.clicked.connect(self.calibrate)
+        row.addWidget(self.load_flat)
+        self.caption = theme.label("")
+        self.caption.setWordWrap(True)
+        modes.addWidget(self.caption, 1)
+        self.caption.setAlignment(
+            C.Qt.AlignmentFlag.AlignRight | C.Qt.AlignmentFlag.AlignVCenter
+        )
+        self.canvas = FigureCanvasQTAgg(Figure(figsize=(11.5, 7.5)))
+        self.canvas.setMinimumSize(900, 570)
+        self.canvas.setSizePolicy(
+            Q.QSizePolicy.Policy.Ignored, Q.QSizePolicy.Policy.Ignored
+        )
+        _, surface = theme.panel(layout)
+        surface.setContentsMargins(5, 6, 5, 6)
+        surface.addWidget(self.canvas, 1)
+        self.start()
+
+    def clear(self):
+        self.result = None
+        self.save.setEnabled(False)
+        self.load_flat.setEnabled(False)
+        self.views.setEnabled(False)
+        self.views.setCurrentIndex(0)
+        self.views.setTabEnabled(2, False)
+        self.canvas.figure.clear()
+        self.canvas.draw_idle()
+        self.caption.setText("Select Analyze geometry to update the maps.")
+
+    def start(self):
+        self.clear()
+        try:
+            self.worker.params = (*self.params, float(self.threshold.text()))
+        except ValueError:
+            self.caption.setText("Enter a numeric contrast threshold.")
+            return
+        self.run.setEnabled(False)
+        self.threshold.setEnabled(False)
+        self.caption.setText("Reading the stack and fitting the fluorescent layer…")
+        self.worker.start()
+
+    def display(self, result):
+        self.threshold.setEnabled(True)
+        if isinstance(result, str):
+            self.caption.setText(result)
+            return
+        self.result = result
+        self.save.setEnabled(True)
+        self.views.setEnabled(True)
+        self.load_flat.setEnabled(True)
+        self.render()
+
+    def render(self):
+        if self.result is None:
+            return
+        i = self.views.currentIndex()
+        if i == 0:
+            self.caption.setText(
+                "Fluorescence geometry only. The half-maximum band can differ from physical tissue boundaries."
+            )
+            draw_geometry(self.canvas.figure, self.result)
+        else:
+            self.caption.setText(
+                "All 256 tiles · Smoothed peak minus minimum along Z"
+                if i == 1
+                else "Uniform reference · "
+                + Path(self.result.summary["calibration"]["path"]).name
+            )
+            draw_field(self.canvas.figure, self.result, i == 2)
+        self.canvas.draw_idle()
+
+    def calibrate(self):
+        path, _ = Q.QFileDialog.getOpenFileName(
+            self,
+            "Choose a matching, background-subtracted uniform reference",
+            "",
+            "TIFF (*.tif *.tiff)",
+        )
+        if not path:
+            return
+        try:
+            add_calibration(self.result, path)
+        except Exception as exc:
+            Q.QMessageBox.warning(self, "Calibration rejected", str(exc))
+            return
+        self.views.setTabEnabled(2, True)
+        self.views.setCurrentIndex(2)
+        self.render()
+
+    def write(self):
+        folder = Q.QFileDialog.getExistingDirectory(
+            self, "Save a new geometry folder in…"
+        )
+        if folder:
+            out = Path(folder) / datetime.now().strftime("SlabGeometry-%Y%m%d-%H%M%S")
+            try:
+                export_geometry(self.result, out)
+                Q.QMessageBox.information(self, "Saved", str(out))
+            except Exception as exc:
+                Q.QMessageBox.warning(self, "Save failed", str(exc))
+
+    def reject(self):
+        if not self.worker.isRunning():
+            super().reject()
+        else:
+            self.caption.setText("Wait for analysis to finish before closing.")
+
+
 class Window(Q.QWidget):
     def __init__(self, args, calculate):
         super().__init__()
         self.setWindowTitle("Plane Finder")
-        self.resize(1070, 820)
+        self.resize(1180, 910)
         self.worker = Worker(self)
         self.worker.calculate = calculate
         self.worker.done.connect(self.show_result)
-        self.worker.finished.connect(lambda: self.inputs.setEnabled(True))
-        layout = Q.QVBoxLayout(self)
-        layout.setContentsMargins(22, 16, 22, 16)
-        self.inputs = Q.QWidget()
-        layout.addWidget(self.inputs)
-        grid = Q.QGridLayout(self.inputs)
-        grid.setContentsMargins(0, 0, 0, 0)
+        self.worker.finished.connect(lambda: self.set_busy(False))
+        outer = theme.workspace(self)
+        top = theme.header(outer, "Plane Finder", "Two-photon image registration")
+        layout = theme.body(outer)
+        self.inputs, grid = theme.panel(layout, Q.QGridLayout)
+        grid.setVerticalSpacing(7)
         self.snapshot = None
         self.reader = Worker(self)
         self.reader.done.connect(self.received)
-        self.reader.finished.connect(lambda: self.inputs.setEnabled(True))
-        self.mode = Q.QComboBox()
+        self.reader.finished.connect(lambda: self.set_busy(False))
+        self.mode = theme.Selector()
         self.mode.addItems(["Offline", "Connected"])
-        grid.addWidget(self.mode, 3, 0)
+        top.addWidget(theme.label("Mode", "context"))
+        top.addWidget(self.mode)
+
         self.link = Q.QWidget()
         tools = Q.QHBoxLayout(self.link)
         tools.setContentsMargins(0, 0, 0, 0)
         self.refresh = Q.QPushButton("Read settings")
-        self.channel = Q.QComboBox()
+        self.channel = theme.Selector()
         self.channel.addItems(["Ch1", "Ch2", "Ch3", "Ch4"])
         self.channel.setCurrentIndex(1)
         self.transpose = Q.QCheckBox("Transpose square")
@@ -63,10 +218,10 @@ class Window(Q.QWidget):
             self.save_frame,
         ):
             tools.addWidget(widget)
-        grid.addWidget(self.link, 3, 1, 1, 3)
+        grid.addWidget(self.link, 3, 0, 1, 5)
         self.status = Q.QLabel()
         self.status.setWordWrap(True)
-        grid.addWidget(self.status, 4, 0, 1, 4)
+        grid.addWidget(self.status, 4, 0, 1, 5)
         self.paths = []
         self.fields = []
         for i, (name, path, value) in enumerate(
@@ -75,7 +230,7 @@ class Window(Q.QWidget):
                 ("Z-stack", args.stack, args.stack_xy),
             ]
         ):
-            grid.addWidget(Q.QLabel(name), i, 0)
+            grid.addWidget(theme.label(name, "label"), i, 0)
             line = Q.QLineEdit(path or "")
             line.setPlaceholderText(
                 "Mean TIFF or stable_images.npz"
@@ -83,6 +238,8 @@ class Window(Q.QWidget):
                 else "Prairie View XML or grayscale TIFF"
             )
             grid.addWidget(line, i, 1)
+            line.setToolTip(path or line.placeholderText())
+            line.textChanged.connect(line.setToolTip)
             self.paths.append(line)
             button = Q.QPushButton("Browse…")
             button.clicked.connect(lambda _, i=i: self.browse(i))
@@ -94,32 +251,42 @@ class Window(Q.QWidget):
         self.tilt.setChecked(not args.no_tilt)
         grid.addWidget(self.tilt, 2, 0)
         grid.addWidget(
-            Q.QLabel(
-                "Calibration from metadata unless entered manually. XML supplies stage Z."
-            ),
-            2,
-            1,
+            theme.label("Pixel size and Z step default to file metadata."), 2, 1
         )
         self.run = Q.QPushButton("Find plane")
         self.run.clicked.connect(self.start)
-        grid.addWidget(self.run, 2, 2)
+        self.run.setObjectName("primary")
+        grid.addWidget(self.run, 0, 4)
         grid.addWidget(self.field(args.step, "µm/step"), 2, 3)
+        self.geometry_button = Q.QPushButton("Slab Geometry…")
+        self.geometry_button.setToolTip(
+            "Analyze the Z-stack alone. No reference required."
+        )
+        self.geometry_button.clicked.connect(self.open_geometry)
+        self.geometry_button.setObjectName("secondary")
+        grid.addWidget(self.geometry_button, 1, 4)
+        grid.addWidget(theme.label("Z step"), 2, 2, C.Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(1, 1)
-        self.title = Q.QLabel("Select a reference and today’s Z-stack")
-        self.title.setStyleSheet("font-size: 17px; font-weight: bold;")
-        self.stats = Q.QLabel()
-        self.note = Q.QLabel()
-        self.note.setStyleSheet("color: #ce7724")
-        for label in [self.title, self.stats, self.note]:
-            label.setWordWrap(True)
-            layout.addWidget(label)
+        self.surface, display = theme.panel(layout)
+        display.setContentsMargins(16, 10, 16, 8)
+        display.setSpacing(4)
+        self.title = theme.label("", "headline")
+        self.stats = theme.label("")
+        self.note = theme.label("", "warning")
+        for item in [self.title, self.stats, self.note]:
+            item.setWordWrap(True)
+            display.addWidget(item)
+            item.setVisible(False)
         self.fig = Figure(figsize=(9, 5))
         self.canvas = FigureCanvasQTAgg(self.fig)
-        self.canvas.setMinimumSize(560, 280)
+        self.canvas.setMinimumSize(855, 410)
+        theme.welcome(self.fig)
         self.canvas.mpl_connect("button_press_event", self.clicked)
-        layout.addWidget(self.canvas, 1)
+        display.addWidget(self.canvas, 1)
         self.controls = Q.QWidget()
         row = Q.QHBoxLayout(self.controls)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.setSpacing(14)
         self.slider = Q.QSlider(C.Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.select)
         self.best = Q.QPushButton("Best frame")
@@ -132,7 +299,9 @@ class Window(Q.QWidget):
         self.save.clicked.connect(self.write)
         for item in (self.best, self.slider, self.oblique, self.map_button, self.save):
             row.addWidget(item)
-        layout.addWidget(self.controls)
+        self.save.setObjectName("primary")
+        display.addWidget(self.controls)
+        self.controls.hide()
         self.controls.setEnabled(False)
         self.plot = None
         for line in self.paths + self.fields:
@@ -143,6 +312,10 @@ class Window(Q.QWidget):
         self.use_frame.toggled.connect(self.choose_reference)
         self.mode.setCurrentIndex(int(getattr(args, "connected", False)))
         self.change_mode()
+
+    def set_busy(self, busy):
+        self.inputs.setEnabled(not busy)
+        self.mode.setEnabled(not busy)
 
     def change_mode(self):
         active = self.mode.currentIndex() == 1
@@ -170,7 +343,7 @@ class Window(Q.QWidget):
             self.channel.currentIndex() + 1 if image else None,
             self.transpose.isChecked(),
         )
-        self.inputs.setEnabled(False)
+        self.set_busy(True)
         self.status.setText("Reading Prairie View…")
         self.reader.start()
 
@@ -207,11 +380,12 @@ class Window(Q.QWidget):
         if self.plot:
             self.plot = None
             self.controls.setEnabled(False)
-            self.fig.clear()
+            self.controls.hide()
+            theme.welcome(self.fig)
             self.canvas.draw_idle()
             self.title.setText("Inputs changed. Run Find plane again.")
-            self.stats.clear()
-            self.note.clear()
+            self.stats.hide()
+            self.note.hide()
 
     def field(self, value, units):
         line = Q.QLineEdit("" if value is None else str(value))
@@ -247,19 +421,25 @@ class Window(Q.QWidget):
                 self.tilt.isChecked(),
             )
         except ValueError as exc:
+            self.note.show()
             self.note.setText(str(exc))
             return
         self.invalidate()
-        self.inputs.setEnabled(False)
+        self.set_busy(True)
+        self.title.show()
         self.title.setText("Matching planes…")
-        self.note.clear()
+        self.note.hide()
         self.worker.start()
 
     def show_result(self, r):
         if isinstance(r, str):
             self.title.setText("Unable to match")
+            self.note.show()
             self.note.setText(r)
             return
+        self.title.show()
+        self.stats.show()
+        self.note.setVisible(bool(r.summary["warnings"]))
         self.title.setText(headline(r))
         self.stats.setText(details(r))
         self.note.setText(" ".join(r.summary["warnings"]))
@@ -269,6 +449,7 @@ class Window(Q.QWidget):
         self.map_button.setEnabled(r.depth_map is not None)
         self.slider.setEnabled(True)
         self.plot = Plot(self.fig, r)
+        self.controls.show()
         self.controls.setEnabled(True)
         self.reset_frame()
         self.canvas.draw_idle()
@@ -287,6 +468,31 @@ class Window(Q.QWidget):
             self.slider.setEnabled(not self.oblique.isChecked())
             self.plot.select(self.slider.value(), self.oblique.isChecked())
             self.canvas.draw_idle()
+
+    def open_geometry(self):
+        if not self.paths[1].text().strip():
+            self.browse(1)
+        path = self.paths[1].text().strip()
+        if not path:
+            return
+        try:
+            params = (
+                path,
+                *[
+                    float(f.text()) if f.text().strip() else None
+                    for f in self.fields[1:]
+                ],
+            )
+        except ValueError:
+            Q.QMessageBox.warning(
+                self,
+                "Calibration",
+                "Enter numeric pixel and step sizes or leave them blank.",
+            )
+            return
+        dialog = GeometryDialog(self, params)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_map(self):
         dialog = Q.QDialog(self)
@@ -331,6 +537,7 @@ class Window(Q.QWidget):
 
     def closeEvent(self, event):
         if self.worker.isRunning() or self.reader.isRunning():
+            self.note.show()
             self.note.setText("Wait for the operation to finish before closing.")
             event.ignore()
         else:
