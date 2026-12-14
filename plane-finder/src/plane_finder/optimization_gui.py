@@ -6,6 +6,7 @@ from PyQt6 import QtWidgets as Q, QtCore as C
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from . import theme
+from .leveling import SIDES, Orientation, level
 from .optimization import analyze, plan, compare
 from .optimization_view import TABS, draw, export
 
@@ -77,6 +78,37 @@ class OptimizationDialog(Q.QDialog):
         self.tabs.setTabEnabled(5, False)
         self.tabs.currentChanged.connect(self.render)
         layout.addWidget(self.tabs)
+        self.mapping, mapping = theme.panel(layout, Q.QHBoxLayout)
+        self.mapping.hide()
+
+        def direction(label, values):
+            mapping.addWidget(theme.label(label, "label"))
+            menu = theme.Selector()
+            menu.addItems(["Unknown", *values])
+            mapping.addWidget(menu)
+            return menu
+
+        self.right = direction("Image right", SIDES)
+        self.down = direction("Image down", SIDES)
+        self.zsign = direction("Higher Z", ["Higher plane", "Lower plane"])
+        mapping.addWidget(theme.label("Clockwise", "label"))
+        self.angle = Q.QDoubleSpinBox()
+        self.angle.setRange(-180, 180)
+        self.angle.setSuffix("°")
+        mapping.addWidget(self.angle)
+        self.angle.setToolTip(
+            "Additional clockwise rotation from the selected platform directions, viewed from above."
+        )
+        self.confirm = Q.QCheckBox("Verified")
+        self.confirm.setToolTip(
+            "I verified the image axes and physical Z sign on this setup."
+        )
+        self.confirm.toggled.connect(self.render)
+        mapping.addWidget(self.confirm)
+        for menu in (self.right, self.down, self.zsign):
+            menu.currentIndexChanged.connect(self.reset_confirmation)
+        self.angle.valueChanged.connect(self.reset_confirmation)
+
         _, surface = theme.panel(layout)
         self.canvas = FigureCanvasQTAgg(Figure(figsize=(11, 7)))
         self.canvas.setMinimumSize(925, 540)
@@ -88,6 +120,24 @@ class OptimizationDialog(Q.QDialog):
         self.caption.setWordWrap(True)
         surface.addWidget(self.caption)
         self.start()
+
+    def reset_confirmation(self):
+        self.confirm.setChecked(False)
+        self.render()
+
+    def orientation(self):
+        if not self.confirm.isChecked() or not self.valid_mapping():
+            return None
+        return Orientation(
+            self.right.currentText(),
+            self.down.currentText(),
+            self.zsign.currentIndex() == 1,
+            self.angle.value(),
+        )
+
+    def valid_mapping(self):
+        i, j = self.right.currentIndex(), self.down.currentIndex()
+        return bool(i and j and (i - j) % 2 and self.zsign.currentIndex())
 
     def invalidate(self):
         self.result = None
@@ -116,7 +166,14 @@ class OptimizationDialog(Q.QDialog):
     def submit(self, fn, args):
         if self.worker.isRunning():
             return
+        if fn is compare:
+            self.repeat = None
+            self.tabs.setTabEnabled(5, False)
+            self.reset_confirmation()
+            self.canvas.figure.clear()
+            self.canvas.draw_idle()
         self.controls.setEnabled(False)
+        self.mapping.setEnabled(False)
         self.tabs.setEnabled(False)
         self.save.setEnabled(False)
         self.load.setEnabled(False)
@@ -127,16 +184,19 @@ class OptimizationDialog(Q.QDialog):
 
     def display(self, value):
         self.controls.setEnabled(True)
+        self.mapping.setEnabled(True)
         if not isinstance(value, str):
             if self.worker.calculate is compare:
                 self.repeat = value
                 self.tabs.setTabEnabled(5, True)
-                self.tabs.setCurrentIndex(5)
+                if self.tabs.currentIndex() != 6:
+                    self.tabs.setCurrentIndex(5)
             else:
                 self.scan, self.result = value
         for widget in (self.tabs, self.save, self.load):
             widget.setEnabled(self.result is not None)
         if isinstance(value, str):
+            self.render()
             self.caption.setText(value)
         else:
             self.render()
@@ -145,7 +205,16 @@ class OptimizationDialog(Q.QDialog):
         if self.result is None:
             return
         tab = self.tabs.currentIndex()
-        draw(self.canvas.figure, tab, self.scan, self.result, self.repeat)
+        self.mapping.setVisible(tab == 6)
+        self.confirm.setEnabled(self.valid_mapping())
+        draw(
+            self.canvas.figure,
+            tab,
+            self.scan,
+            self.result,
+            self.repeat,
+            self.orientation(),
+        )
         self.canvas.draw_idle()
         notes = [
             "White tiles are excluded. Dashed lines mark planned frames. Pairs use exhaustive search, then additional frames are selected greedily.",
@@ -155,6 +224,15 @@ class OptimizationDialog(Q.QDialog):
             "Dark linear features are potential landmarks. Confirm vessel identity independently.",
             "Repeat minus original after XY translation. ΔZ uses each stack’s first frame as origin. Check orientation and overlap.",
         ]
+        if tab == 6:
+            warnings = level(
+                self.g, self.result[0]["threshold"], self.repeat, self.orientation()
+            )["warnings"]
+            self.caption.setText(
+                " ".join(warnings)
+                or "Top view • Front faces the operator. Verify perpendicular axes and physical Z sign on a known target. Recheck after any rotation."
+            )
+            return
         if tab == 5:
             notes[5] = Path(self.repeat[0]["path"]).name + " · " + notes[5]
         self.caption.setText(notes[tab] + " " + " ".join(self.g.summary["warnings"]))
@@ -193,7 +271,7 @@ class OptimizationDialog(Q.QDialog):
         if path:
             folder = Path(path) / datetime.now().strftime("Optimization-%Y%m%d-%H%M%S")
             try:
-                export(folder, self.scan, self.result, self.repeat)
+                export(folder, self.scan, self.result, self.repeat, self.orientation())
                 Q.QMessageBox.information(self, "Saved", str(folder))
             except Exception as exc:
                 Q.QMessageBox.warning(self, "Save failed", str(exc))

@@ -1,6 +1,6 @@
 # Plane Finder · Operator guide
 
-**Version 0.5.0** · Prairie View and offline analysis
+**Version 0.6.0** · Prairie View and offline analysis
 
 Use this guide at the microscope or with saved recordings. Follow the steps in each section, then check the calculations against the exported numbers.
 
@@ -12,6 +12,7 @@ Use this guide at the microscope or with saved recordings. Follow the steps in e
 | How much does brightness change across the image? | Z-stack alone | [Check field uniformity](#check-field-uniformity) |
 | What is a calibration TIFF and what does it measure? | Z-stack plus a uniform fluorescent reference | [Calibrate the field](#calibrate-the-field) |
 | Which planes give the best coverage and detail? | Completed Z-stack | [Imaging Optimization](#optimize-an-imaging-session) |
+| Which edge is high and did leveling help? | Stack and optional repeat | [Mechanical leveling](#level-the-preparation) |
 | Has the layer changed between sessions? | Two comparable Z-stacks | [Repeat stack](#compare-a-repeat-stack) |
 | Can I use the image displayed in Prairie View? | A live local PrairieLink connection on Windows | [Import a snapshot](#import-a-snapshot) |
 
@@ -290,6 +291,31 @@ The app averages the stack and searches for dark linear valleys at Gaussian scal
 The app uses the same phase correlation checks on mean projections to estimate translation. Components below 0.05 pixel are treated as zero to avoid losing edge tiles to numerical jitter. It interpolates repeat midpoint and width at shifted original tile centers and requires at least 16 shared usable tiles. Each stack's first plane defines its own zero. The median repeat-minus-original midpoint difference is the reported ΔZ. Subtracting it reveals local changes. Width differences retain their median.
 
 The simulation recovered a median shift of 5.5 µm and the localized bump. The median includes the bump's contribution. Rotation, distortion, altered fluorescence or a change in mounting angle can mimic deformation. This analysis supports translation only.
+
+### Level the preparation
+
+Choose **Slab Geometry → Imaging Optimization… → Leveling**. You only need a completed Z-stack. The level shows the measured fluorescent layer. A naturally sloping layer or field curvature can give a tilt even on a level platform. For repeat imaging, compare with the baseline orientation before deciding whether to aim for zero.
+
+![The November 25 stack before orientation calibration. The marker points toward increasing numerical Z in the image. Physical directions are withheld.](docs/images/level.png)
+
+The center represents zero slope. The outer ring rounds the larger measured tilt up to a whole degree, with a 1° minimum. Read the numbers when comparing different displays. The example has a 2.70° tilt and 43.8 µm fitted span across usable tile centers. At the 90% signal threshold, frame 54 covers 64.1% of usable tiles. Full leveling predicts 94.5% from the virtual reslice at 100% slope, independent of the **Fitted slope** preview control. This is a simulation of fluorescence coverage.
+
+**Calibrate orientation using a known target.** Work from above the platform with the front facing you. Use recognizable marks at known positions on an asymmetric target and a known height difference. Check the saved image itself, including any rotation or reflection.
+
+1. Set **Image right** to the platform direction represented by moving right through the image. Do the same for **Image down**. Use perpendicular directions. The direction that structures move when translating a stage can be reversed.
+2. If the axes are rotated, enter their common additional rotation in **Clockwise**. For instance, if image right points 15° clockwise from platform right and image down points 15° clockwise from front, select Right, Front and 15°. Leave zero only for aligned axes.
+3. Focus on known high and low features. Set **Higher Z** to **Higher plane** if the physically higher feature has a larger numerical Z, otherwise **Lower plane**. Use the signed depth convention of the loaded file. Frame order alone cannot establish this.
+4. Check **Verified** only after confirming all three directions. The marker now points to the estimated high side on the platform. Unknown or parallel axes, insufficient coverage, a weak or undefined plane fit, and geometry warnings suppress edge guidance. Changing the mapping or loading a repeat clears verification.
+
+**How the directions work.** The top row always uses image coordinates. The app expresses the fitted Z slopes along image right and down in the selected platform basis, rotates them by the entered angle, then applies the calibrated Z sign. It takes the negative arctangent of each resulting slope to estimate the relative adjustment for right versus left and front versus back. Positive corrections raise the named edge. These are independent small-angle estimates. They do not specify screw turns or command the microscope.
+
+**Check the result.** After a manual adjustment, acquire a fresh stack using the same field, orientation, channel, XY sampling and physical Z convention. Choose **Compare stack…** from Leveling. Confirm the filename, review the registered field and recheck orientation. Orange indicates the baseline and teal the repeat. Look for lower total tilt and higher measured coverage. Recheck the landmarks if the field changed.
+
+![Simulated repeat with half the fitted gradient removed. The platform mapping shown is an example and has not been verified on the microscope.](docs/images/level-repeat.png)
+
+The app refits both midpoint planes on shared usable tile centers after XY registration. It interpolates the repeat profiles onto those centers and finds the best single frame separately for each stack. This can change the baseline numbers when overlap changes. RMS measures scatter around each plane. In the simulation, tilt fell from 2.70° to 1.38° and coverage rose from 64.1% to 85.9%. Neither value is a physical follow-up measurement.
+
+**Save report…** includes the level in `Leveling.png` and the measurements, verified mapping, warnings and signed corrections in the `leveling` section of `analysis.json`. The mapping is specific to this window and is never automatically reused in a new session.
 
 ### Save an optimization report
 
