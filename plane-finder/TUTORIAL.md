@@ -1,11 +1,13 @@
 # Plane Finder · Operator guide
 
-**Version 0.6.0** · Prairie View and offline analysis
+**Version 0.7.0** · Prairie View and offline analysis
 
-Use this guide at the microscope or with saved recordings. Follow the steps in each section, then check the calculations against the exported numbers.
+**Returning to the same cells?** Save a reference from the first good Suite2p run. On later days load that reference and a new Z-stack. Use the table to choose a workflow.
 
 | Your question | What to load | Where to go |
 |---|---|---|
+| How do I keep a reusable first-day image and masks? | One Suite2p plane folder | [Save the first-day reference](#save-the-first-day-reference) |
+| Which plane covers the most previous ROIs? | Saved reference.npz and a Z-stack | [Recover ROIs](#recover-rois-on-another-day) |
 | Which acquired slice matches my earlier recording? | Reference mean and completed Z-stack | [Match a plane](#match-a-plane) |
 | Do cells at opposite edges match different slices? | Same two inputs | [Explore relative tilt](#explore-relative-tilt) |
 | How thick and tilted is the fluorescent layer? | Z-stack alone | [Measure the slab](#measure-the-slab) |
@@ -22,14 +24,15 @@ Use this guide at the microscope or with saved recordings. Follow the steps in e
 
 **Lab Mac.** Double-click `Plane Finder.command`. The same analysis works without Prairie View.
 
-![The two main actions are Find plane for two inputs and Slab Geometry for one stack.](docs/images/welcome.png)
+![Choose Find plane for whole-image registration, Slab Geometry for one stack or ROI Recovery for previous masks.](docs/images/welcome.png)
 
 **If the menu item is missing**, install the package following the Windows roadmap. In Prairie View, open **Tools → Actions… → Application Menu Extensions**. Add an action named **Plane Finder**, select the installed `.venv\Scripts\plane-finder.exe`, leave **Arguments** blank and save. Leave Plane Finder unassigned to scan triggers. Menu integration and physical hardware reads still need confirmation on the rig.
 
-### Three files with different jobs
+### Choose the right input
 
 | File | Choose this | What Plane Finder reads |
 |---|---|---|
+| **ROI reference** | Saved `reference.npz` | Contains the registered image, pixel scale and masks. Also works in Find plane as an image. |
 | **Reference** | A registered grayscale mean TIFF of the cells you want to revisit, or `stable_images.npz` | A single image. Multiple TIFF pages are averaged equally without motion correction. The NPZ uses `mean` and reads the pixel size from the neighboring `registration_notes.json`. |
 | **Z-stack** | The completed ZSeries XML alongside its TIFFs, or one grayscale multipage TIFF | The XML provides page order and measured stage coordinates. A TIFF alone gives depth relative to its first page. Use one channel, square pixels and evenly spaced planes. |
 | **Calibration TIFF** | One background-subtracted grayscale image of a homogeneous fluorescent standard | A separate measurement of the instrument's spatial response. Load it inside Slab Geometry. A tissue mean belongs in **Reference**. |
@@ -37,6 +40,97 @@ Use this guide at the microscope or with saved recordings. Follow the steps in e
 **Coordinates.** Frames start at 1. X increases to the right and Y toward the bottom. A positive Z difference means a larger Z coordinate. Check what that means on your rig. For example, frame 76 is 75 steps from the first plane. At a step of −1 µm its relative Z would be −75 µm.
 
 **Example data.** The operator screenshots use IM-1146, channel 2. The stack is the November 25 ZSeries ending in 015, with 193 planes at +1 µm spacing. The reference is the November 27 TSeries ending in 010. This deliberately pairs a later mean with an earlier stack to reproduce a known result. For a return visit, use your previous mean with today's stack. Historical stage coordinates belong only to the original acquisition.
+
+## Save the first-day reference
+
+Run Suite2p once on a good recording. Finish curation before saving a baseline. A region of interest (ROI) is a set of image pixels assigned to one candidate cell. Use the registered mean and masks from **the same processing run**.
+
+1. Open **ROI Recovery… → Import Suite2p…**. Select the folder containing `stat.npy` and `iscell.npy`, usually `suite2p/plane0`. A stack is optional at this stage. Only import your own trusted Suite2p output. Loading Python object arrays can execute code.
+2. Enter the **reference recording's** µm/pixel, or enter zero to read `um_per_px` from `registration_notes.json`. This value belongs to the registered image after any resizing. Do not substitute the new stack's pixel size.
+3. Check the folder name, accepted cell count, scale and overlay. The app prefers the `mean` image in `stable_images.npz`. Otherwise it reads `meanImg` from `ops.npy`. If the outlines miss the bright structures, check for a different crop, channel or Suite2p run.
+4. Click **Save reference…** and choose a parent folder. Keep the timestamped folder with the animal and field records. Give each field a separate baseline.
+
+![November 27 reference. The image and outlines share a pixel grid. The header reports 494 accepted cells and 2.2905 µm per pixel.](docs/images/roi-reference.png)
+
+| Saved file | When to use it |
+|---|---|
+| **`reference.npz`** | Open this on future days. It contains the full mean, µm/pixel, accepted masks, IDs, classifier probabilities and activity summaries. It loads without pickle and does not need the source folder or time traces. |
+| **`reference.ome.tif`** | Calibrated float image for **Find plane** or a separate image viewer. It contains the unmarked first-day mean. The outlines are separate in the NPZ. |
+| **`cells.csv`** | Look up Suite2p row numbers, curated IDs, probabilities and the activity measure. Missing curated IDs are blank. |
+
+**Which ID?** Suite2p rows start at zero. A curated cell ID can be reassigned during processing. For example, in the November 27 run, Suite2p row 0 corresponds to curated cell 222. The app joins `accepted_cells.npz` using `suite2p_index` and checks that its index set agrees with accepted rows. If these disagree, use matching files from one run. Avoid carrying an ID from a different session into this baseline.
+
+## Recover ROIs on another day
+
+**No new Suite2p run or long functional recording is required to make this prediction.** Use the same channel and an overlapping field. Capture a stack spanning the expected depth with clear anatomy on both sides.
+
+1. Open **ROI Recovery… → Open reference…** and choose the saved `reference.npz`. The main window's Reference field is independent. ROI Recovery copies the current Z-stack path and calibration fields when opened.
+2. Browse to the new Z-series XML or grayscale stack TIFF. Use metadata where available. For a plain TIFF enter the stack µm/pixel and signed µm/step. Check scan direction and avoid mixing physical and relative Z.
+3. Choose **All cells** for a first pass, leave **Minimum r** at 0.45 and click **Predict recovery**. Read warnings under the chart.
+4. Click the curve to compare neighboring frames. Click a mask in the right image to open **Inspect ROI**. Inspect several landmarks across the field. Check that neighboring bright structures have not been mistaken for the desired cells.
+5. Compare your chosen ROI group with the whole-image result. Check the field on a fresh image before recording. The program sends no motor commands.
+
+![Retrospective check of November 27 masks against the November 25 stack. Both objectives select frame 76. Turquoise outlines pass both visibility checks at the displayed depth.](docs/images/roi-results.png)
+
+### Choose the population
+
+| Group | Eligibility |
+|---|---|
+| All cells | All rows whose first `iscell.npy` column equals 1 |
+| High confidence | Accepted rows with second-column classifier probability ≥0.90. This describes the original classification. |
+| High activity | Positive values at or above the accepted population's 75th percentile. The app uses curated `n_events` when available, otherwise the row mean of `spks.npy`. Check the activity source above the preview. |
+| Task IDs | Paste a comma-separated list from a prior behavioral analysis. You supply the task labels. |
+| Manual IDs | Paste any subset of accepted IDs. Select **Suite2p row** or **Curated cell ID** before predicting. |
+
+Both ID modes use the same scoring rule. Duplicate entries count once. Unknown IDs stop the analysis. The reference always saves all accepted cells so you can change groups later. Changing the selection or threshold clears the old result.
+
+### Interpret a recovery curve
+
+The line counts selected ROIs that pass both local tests at each acquired frame. **Assessed / selected** tells you how many masks had usable image support. Orange means a mask failed one or both tests at this depth. Excluded masks never enter the count. The shading marks the contiguous interval around the winner with at least 98% of its count. It is a descriptive range, not a confidence interval.
+
+| IM-1146 reference | Assessed / selected | Global intensity winner | ROI winner |
+|---|---:|---:|---:|
+| November 25, run 004 | 487 / 555 | Frame 66, 292 candidates | Frame 73, 297 candidates |
+| November 27, run 010 | 400 / 494 | Frame 76, 275 candidates | Frame 76, 275 candidates |
+
+Both comparisons use the November 25 stack. The second runs backward in time to check different pixel scales. The first shows why it is useful to inspect the curve. Five more masks pass at frame 73 than at frame 66, but that small advantage alone does not establish better functional recording quality. A quiet cell can be dim, and an unrelated bright feature can pass.
+
+### Inspect an individual ROI
+
+Use the selector on **Inspect ROI** to switch cells. The reference crop stays fixed on the left. The right crop starts at the strongest passing local match. Click the chart to check a particular frame. The green shading shows passing samples, while the dashed line marks the correlation threshold. A high correlation can still fail the contrast test.
+
+![Suite2p row 133 is curated cell 81. Its local peak is frame 77 and the continuous passing interval around it runs from 56 to 79.](docs/images/roi-inspect.png)
+
+**How the calculation works**
+
+1. Register the reference mean to the stack with the [whole-image matching algorithm](#how-the-match-is-calculated). One transform and one common crop apply across Z. Resample binary masks by nearest neighbor. Exclude masks with fewer than four resampled pixels, insufficient six-pixel margins or a featureless reference patch.
+2. Add four pixels around each mask's bounding box. Use the difference of Gaussian blurs at 1 and 7 pixels to emphasize local structure. Search ±2 stack pixels in X and Y against the mean of the structural winner and its immediate neighbors. Keep a shift only when it meets Minimum r and improves correlation by at least 0.03. Hold that shift fixed at every depth. The displayed displacement is relative to global alignment in crop axes.
+3. At each depth compute Pearson correlation of the filtered patches. Compute contrast on raw aligned intensities as the mean inside the mask minus the mean outside its one-pixel expansion, divided by the patch standard deviation. The surrounding region can include neighboring cells. Require correlation ≥ Minimum r and contrast ≥0.20. These are screening thresholds.
+4. Choose each ROI's highest correlation among passing frames and report the continuous passing interval around that peak. **Distinct** requires r ≥0.65, at least 0.10 separation from the strongest alternative at least 5 µm away, a passing interval clear of both stack ends, and no global registration warning. **Review** indicates a less specific peak. **No pass** shows the strongest local correlation for inspection without declaring a depth.
+5. Choose the acquired frame with the most passing masks. Break ties by mean local correlation across assessed masks, then by acquisition order. A one-cell selection can produce many tied depths. Use the local chart to check the recommendation.
+
+### Compare a virtual ROI plane
+
+![The virtual plane predicts 279 candidates versus 275 on the acquired frame. The change along X reached the search limit, so the angle is uncertain.](docs/images/roi-tilt.png)
+
+The app searches integer center frames and up to nine evenly spaced, rounded Z changes per axis. Each axis spans ±12 frame steps or half the available depth, whichever is smaller. It rejects planes extending outside the stack. It scores each ROI at its nearest predicted frame and uses the population tie rule above. Fewer than six assessed centers or collinear centers restrict the search to flat slices.
+
+The preview interpolates the stack at each pixel's predicted depth. The histogram shows the frame assigned at each ROI center. Counts come from the acquired profiles. A search-limit warning means the optimum could lie beyond the tested range. The virtual angle optimizes selected ROI visibility and can differ from whole-image tilt or slab orientation. It is not a mechanical setting.
+
+### Save and audit ROI results
+
+**Save report…** writes the population winner even if another frame is displayed. Keep the first-day NPZ separately.
+
+| File | Contents |
+|---|---|
+| `Recovery.png` and `Virtual plane.png` | Overview, count curve and virtual comparison |
+| `best.ome.tif` and `virtual.ome.tif` | Aligned measured and simulated crops at stack pixel size |
+| `summary.json` | Input paths, scales, group, thresholds, excluded Suite2p rows, registration, recommendations and warnings |
+| `frames.csv` | One-based frames, Z, candidate count and whole-image correlations |
+| `rois.csv` | Both IDs, local shifts, original stack coordinates, peak, visibility interval, evidence, visibility at the chosen frame and predicted virtual frame. A missing curated ID is −1. |
+| `profiles.npz` | Frame-by-ROI arrays `correlation`, `contrast` and `visible`, with column order in `suite2p_ids` |
+
+If no masks pass, check the field and reference scale with **Find plane** before lowering the threshold. If only a small part of the population overlaps, review the excluded IDs in the JSON. For longitudinal cell identification, verify against independent images or the later recording after processing.
 
 ## Match a plane
 

@@ -8,7 +8,17 @@ Match a reference image to a two-photon Z-stack on the same tissue. Choose
 **Offline** for saved files or **Connected** for read-only local PrairieLink
 imports. Neither mode moves hardware, starts acquisitions or changes settings.
 
-## Imaging Optimization in 0.6.0
+## ROI Recovery in 0.7.0
+
+Choose **ROI Recovery… → Import Suite2p…** on a trusted plane folder and
+**Save reference…** once. The [first-day guide](TUTORIAL.md#save-the-first-day-reference)
+covers calibration, file choices and cell IDs. On later days open the saved
+`reference.npz` and a completed stack. Predict visibility across all accepted
+cells or a selected group, inspect masks and compare acquired and virtual
+planes. No new functional recording is required for the estimate. Confirm
+cell identity independently. See the [worked example](TUTORIAL.md#recover-rois-on-another-day).
+
+## Imaging Optimization
 
 Open the [Leveling assistant](TUTORIAL.md#level-the-preparation) for a digital
 level, manual orientation calibration and a before/after comparison on shared
