@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 import tifffile
 
+from plane_finder.quality import flag_frames, review_note
 from plane_finder.geometry import measure
 from plane_finder.leveling import Orientation, level
 from plane_finder.optimization import (
@@ -14,6 +15,7 @@ from plane_finder.optimization import (
     compare,
     landmarks,
     plan,
+    quadratic_image,
     spots,
     translation,
 )
@@ -54,6 +56,48 @@ class OptimizationTest(unittest.TestCase):
         self.assertEqual(info["flat_spots"], info["virtual_spots"])
         np.testing.assert_array_equal(flat, self.raw[info["single"] - 1])
         self.assertLess(self.scan.summary["surface_cv_um"][0], 1)
+
+    def test_curvature_and_signed_depth(self):
+        z, y, x = np.ogrid[:65, :96, :128]
+        center = 32 + 0.004 * (x - 64) ** 2 - 0.005 * (y - 48) ** 2
+        raw = (1000 * np.exp(-0.5 * ((z - center) / 4) ** 2)).astype("uint16")
+        images = []
+        for order in [1, -1]:
+            data = raw[::order]
+            scan = analyze(measure(data, 2, self.depth[::order]), data)
+            plane, curve = scan.summary["surface_cv_um"]
+            self.assertLess(curve, plane)
+            info = plan(scan)[0]
+            self.assertGreater(info["quadratic_coverage"], 0.98)
+            self.assertGreater(info["quadratic_coverage"], info["virtual_coverage"])
+            images.append(quadratic_image(scan, info))
+            self.assertGreater(images[-1].mean(), 980)
+        np.testing.assert_allclose(*images, atol=0.01)
+        scan.summary["surface_cv_um"] = None
+        info = plan(scan)[0]
+        self.assertIsNone(info["quadratic_coverage"])
+        self.assertIsNone(quadratic_image(scan, info))
+
+    def test_quality_flags(self):
+        curves = dict(
+            sharpness=np.arange(100, 75, -1, dtype=float),
+            spots=np.full(25, 100),
+            dx_um=np.zeros(25),
+            dy_um=np.zeros(25),
+        )
+        self.assertEqual(flag_frames(curves, 2), [])
+        curves["sharpness"][6:10] *= 0.75
+        curves["spots"][6:10] = 70
+        curves["dy_um"][16] = 4
+        flags = flag_frames(curves, 2)
+        self.assertEqual([f["frame"] for f in flags], [7, 8, 9, 10, 17])
+        self.assertIn("7–10", review_note(flags))
+        self.assertIn("17 (unusual XY step)", review_note(flags))
+        raw = self.raw.copy()
+        raw[32] = 0
+        scan = analyze(self.g, raw)
+        self.assertEqual(scan.curves["review"][32], 1)
+        self.assertEqual(plan(scan)[0]["frames"], plan(self.scan)[0]["frames"])
 
     def test_candidates_and_ridge(self):
         y, x = np.indices((96, 96))
@@ -108,6 +152,13 @@ class OptimizationTest(unittest.TestCase):
             self.assertEqual(len(list(folder.glob("*.png"))), 7)
             self.assertEqual(len((folder / "frames.csv").read_text().splitlines()), 66)
             self.assertEqual(tifffile.imread(folder / "virtual.tif").shape, (96, 128))
+            np.testing.assert_allclose(
+                tifffile.imread(folder / "quadratic.tif"),
+                quadratic_image(self.scan, info["plan"]),
+            )
+            header = (folder / "frames.csv").read_text().splitlines()[0].split(",")
+            self.assertIn("review", header)
+            self.assertIn("quadratic_coverage", header)
             with self.assertRaises(FileExistsError):
                 export(folder, self.scan, plan(self.scan))
 
@@ -115,10 +166,10 @@ class OptimizationTest(unittest.TestCase):
         import os
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from plane_finder.gui import GeometryDialog, OptimizationDialog, Q, Worker
+        from plane_finder.gui import Window, Q
+        from types import SimpleNamespace
 
         app = Q.QApplication.instance() or Q.QApplication([])
-        parent = Q.QWidget()
 
         def finish(window):
             self.assertTrue(window.worker.wait(10000))
@@ -128,10 +179,35 @@ class OptimizationTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "sample.tif"
             tifffile.imwrite(path, self.raw, photometric="minisblack")
-            geom = GeometryDialog(parent, (str(path), 2.0, 1.5))
+            parent = Window(
+                SimpleNamespace(
+                    reference="",
+                    stack=str(path),
+                    ref_xy=None,
+                    stack_xy=2.0,
+                    step=1.5,
+                    no_tilt=False,
+                ),
+                None,
+            )
+            self.assertEqual(
+                [parent.pages.tabText(i) for i in range(parent.pages.count())],
+                [
+                    "Plane Match",
+                    "ROI Recovery",
+                    "Tilt Map",
+                    "Slab Geometry",
+                    "Imaging Optimization",
+                ],
+            )
+            self.assertFalse(parent.optimization_tabs.isEnabled())
+            parent.pages.setCurrentWidget(parent.geometry_tabs)
+            geom = parent.geometry_tabs.currentWidget()
             finish(geom)
             self.assertTrue(geom.optimize.isEnabled())
-            win = OptimizationDialog(geom, Worker, geom.result, geom.raw)
+            self.assertTrue(parent.optimization_tabs.isEnabled())
+            parent.pages.setCurrentWidget(parent.optimization_tabs)
+            win = parent.optimization_tabs.currentWidget()
             finish(win)
             self.assertFalse(win.tabs.isTabEnabled(5))
             win.tabs.setCurrentIndex(6)
@@ -151,10 +227,23 @@ class OptimizationTest(unittest.TestCase):
             finish(win)
             self.assertEqual(len(win.result[0]["frames"]), 8)
             self.assertEqual(win.result[0]["angle_deg"], 0)
-            win.close()
+            parent.pages.setCurrentIndex(0)
+            parent.open_geometry()
+            self.assertIs(parent.geometry_tabs.currentWidget(), geom)
+            geom.optimize.click()
+            self.assertIs(parent.optimization_tabs.currentWidget(), win)
+            self.assertEqual(win.tabs.currentIndex(), 6)
+            self.assertEqual(parent.pages.count(), 5)
+            self.assertEqual(parent.optimization_tabs.count(), 1)
+            parent.optimization_tabs.tabCloseRequested.emit(0)
+            self.assertIs(parent.pages.currentWidget(), parent.geometry_tabs)
             geom.threshold.setText("10")
             self.assertFalse(geom.optimize.isEnabled())
-            geom.close()
+            self.assertFalse(parent.optimization_tabs.isEnabled())
+            parent.geometry_tabs.tabCloseRequested.emit(0)
+            self.assertIs(parent.pages.currentWidget(), parent.match_page)
+            self.assertEqual(parent.pages.count(), 5)
+            parent.close()
 
     def test_orientation(self):
         np.testing.assert_allclose(

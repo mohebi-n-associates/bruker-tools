@@ -1,5 +1,7 @@
 """Shared chart styling for interactive figures and saved reports."""
 
+from .quality import ranges
+
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
@@ -47,3 +49,17 @@ def style_axes(ax):
     ax.spines[["left", "bottom"]].set_color("#b9cbd2")
     ax.set_axisbelow(True)
     ax.grid(axis="y", color="#d9e5ea", lw=0.8, alpha=0.85)
+
+
+def mark_review(ax, flags):
+    for first, last in ranges(flags):
+        ax.axvspan(first - 0.5, last + 0.5, color="#cc304a", alpha=0.18, lw=0)
+        ax.plot(
+            (first + last) / 2,
+            1,
+            marker="v",
+            ms=5,
+            color="#b32540",
+            transform=ax.get_xaxis_transform(),
+            clip_on=False,
+        )

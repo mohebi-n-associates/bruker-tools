@@ -1,5 +1,7 @@
 """All geometric transforms map reference pixels into the stack, with Y down."""
 
+from .quality import stack_flags
+
 from dataclasses import dataclass
 import cv2 as cv
 import numpy as np
@@ -142,6 +144,7 @@ def match(ref, ref_pixel, stack, pixel, depths, tilt=True):
     except cv.error:
         warnings.append("Rotation fit failed. Translation only.")
     info = dict(
+        quality_flags=stack_flags(stack, pixel),
         reference_um_px=ref_pixel,
         stack_um_px=pixel,
         scale=scale,
@@ -177,7 +180,32 @@ def match(ref, ref_pixel, stack, pixel, depths, tilt=True):
         fit_tilt(res, A, k)
     elif tilt:
         warnings.append("Insufficient depth range or structural match for tilt.")
+    if tilt:
+        info["holder_guidance"] = holder_guidance(info)
     return res
+
+
+def holder_guidance(s):
+    """Relative image tilt can prompt verification, never a signed hardware move."""
+    hold = "Keep the holder unchanged."
+    if "tilted_r" not in s:
+        return f"{hold} No usable tilt estimate. Check the overlay and scan range."
+    gains = np.asarray(s["quadrant_gains"])
+    if not np.isfinite([s["flat_r"], s["tilted_r"], *gains]).all():
+        return f"{hold} Some regions lack usable contrast."
+    if s["tilted_r"] <= s["flat_r"]:
+        return f"{hold} Tilt did not improve the overall match."
+    improved = int(np.count_nonzero(gains > 0))
+    reasons = []
+    if improved < 4:
+        reasons.append(f"Tilt improved {improved} of 4 held-out regions.")
+    if s["tilt_limit_reached"]:
+        reasons.append("The fit reached its slope limit.")
+    if reasons:
+        return " ".join([hold, *reasons])
+    if s["warnings"]:
+        return f"{hold} Resolve the fit warnings before considering an adjustment."
+    return "Verify before adjusting the holder. All 4 regions improved. Repeat the scan and check calibrated leveling."
 
 
 def fit_tilt(res, A, k):
@@ -199,6 +227,8 @@ def fit_tilt(res, A, k):
     mask = np.zeros_like(A, bool)
     mask[::step, ::step] = True
 
+    slope_limit = min(28, len(V) - 1)
+
     def solve(train, start, flat=False):
         u, v, x, y, a = [b[train].astype(float) for b in (U, L, X, Y, A)]
 
@@ -209,7 +239,7 @@ def fit_tilt(res, A, k):
             b = map_coordinates(D, [d, y, x], order=1, mode="nearest", output=float)
             return -np.nan_to_num(corr(a, b)) + excess**2
 
-        limit = 0 if flat else min(28, len(V) - 1)
+        limit = 0 if flat else slope_limit
         return minimize(
             objective,
             start,
@@ -259,6 +289,7 @@ def fit_tilt(res, A, k):
         flat_r=evaluate(flat, full),
         tilted_r=evaluate(q, full),
         quadrant_gains=gains,
+        tilt_limit_reached=bool(np.isclose(np.abs(q[1:]), slope_limit).any()),
         leave_one_out_xy_um=np.array(estimates).tolist(),
     )
     # Sweep slope magnitude along the fitted direction without changing the fit.

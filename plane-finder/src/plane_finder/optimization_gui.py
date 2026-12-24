@@ -1,8 +1,10 @@
 """On-demand stack exploration inside Slab Geometry."""
 
+from .quality import review_note
+
 from datetime import datetime
 from pathlib import Path
-from PyQt6 import QtWidgets as Q, QtCore as C
+from PyQt6 import QtWidgets as Q
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from . import theme
@@ -22,17 +24,11 @@ def calculate(g, raw, previous, diameter, ceiling, threshold, count, slope):
     return previous, plan(previous, threshold, count, slope)
 
 
-class OptimizationDialog(Q.QDialog):
+class OptimizationPage(Q.QWidget):
     def __init__(self, parent, worker, g, raw):
         super().__init__(parent)
         self.g, self.raw = g, raw
         self.scan = self.repeat = self.result = None
-        self.setWindowTitle("Imaging Optimization")
-        self.resize(
-            C.QSize(1200, 900).boundedTo(
-                parent.screen().availableGeometry().size() * 0.95
-            )
-        )
         self.worker = worker(self)
         self.worker.done.connect(self.display)
         outer = theme.workspace(self)
@@ -218,12 +214,13 @@ class OptimizationDialog(Q.QDialog):
         self.canvas.draw_idle()
         notes = [
             "White tiles are excluded. Dashed lines mark planned frames. Pairs use exhaustive search, then additional frames are selected greedily.",
-            f"Simulated reslice at the selected slope. Spot comparison uses {self.result[0]['common_fraction']:.1%} common area. Missing samples are white.",
+            f"Simulations only. Fitted slope scales the tilted plane. The curved fit stays fixed. Spots use {self.result[0]['common_fraction']:.1%} common area. Missing samples are white.",
             "Bright spots are candidates. Check the circles against image features. Signal decay includes labeling and changes in tissue composition.",
             "Auto uses the integer storage maximum. Enter your detector limit for clipping. Shifts can reflect anatomy. Missing steps failed registration.",
             "Dark linear features are potential landmarks. Confirm vessel identity independently.",
             "Repeat minus original after XY translation. ΔZ uses each stack’s first frame as origin. Check orientation and overlap.",
         ]
+        self.caption.setToolTip("")
         if tab == 6:
             warnings = level(
                 self.g, self.result[0]["threshold"], self.repeat, self.orientation()
@@ -235,7 +232,26 @@ class OptimizationDialog(Q.QDialog):
             return
         if tab == 5:
             notes[5] = Path(self.repeat[0]["path"]).name + " · " + notes[5]
-        self.caption.setText(notes[tab] + " " + " ".join(self.g.summary["warnings"]))
+        if tab == 1:
+            cv = self.scan.summary["surface_cv_um"]
+            if cv and cv[1] >= cv[0]:
+                notes[tab] += " Curvature did not reduce held-out error."
+        flags = self.scan.summary["quality_flags"]
+        self.caption.setToolTip(
+            "\n".join(f"#{f['frame']} · {', '.join(f['reasons'])}" for f in flags)
+        )
+        self.caption.setText(
+            " ".join(
+                filter(
+                    None,
+                    [
+                        review_note(flags) if tab in (1, 5) else "",
+                        notes[tab],
+                        *self.g.summary["warnings"],
+                    ],
+                )
+            )
+        )
 
     def compare(self):
         path, _ = Q.QFileDialog.getOpenFileName(
@@ -275,9 +291,3 @@ class OptimizationDialog(Q.QDialog):
                 Q.QMessageBox.information(self, "Saved", str(folder))
             except Exception as exc:
                 Q.QMessageBox.warning(self, "Save failed", str(exc))
-
-    def reject(self):
-        if not self.worker.isRunning():
-            super().reject()
-        else:
-            self.caption.setText("Wait for analysis to finish before closing.")

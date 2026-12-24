@@ -1,5 +1,7 @@
 """First-day preview and ROI report shared by the window and exported files."""
 
+from .plot_style import mark_review
+
 import csv
 import json
 import numpy as np
@@ -95,6 +97,7 @@ def draw(fig, r, tab=0, index=0, frame=None):
             r.masks,
             r.visible[k],
         )
+        mark_review(chart, reg.summary.get("quality_flags", []))
         chart.plot(frames, r.visible.sum(1), color=TEAL)
         left, right = d["near_peak_frames"]
         chart.axvspan(
@@ -131,9 +134,11 @@ def draw(fig, r, tab=0, index=0, frame=None):
                 ("Peak", f"#{row['best_frame']}" if row["best_frame"] else "None"),
                 (
                     "Passing frames",
-                    f"{row['first_frame']} – {row['last_frame']}"
-                    if row["best_frame"]
-                    else "None",
+                    (
+                        f"{row['first_frame']} – {row['last_frame']}"
+                        if row["best_frame"]
+                        else "None"
+                    ),
                 ),
                 ("Evidence", row["confidence"]),
             ],
@@ -158,6 +163,7 @@ def draw(fig, r, tab=0, index=0, frame=None):
                 [(yy - y0, xx - x0)],
                 [ax is first or r.visible[k, index]],
             )
+        mark_review(chart, reg.summary.get("quality_flags", []))
         chart.plot(frames, r.scores[:, index], color=TEAL, label="Local r")
         chart.axhline(d["minimum_r"], color=ORANGE, ls="--", label="Minimum r")
         chart.fill_between(

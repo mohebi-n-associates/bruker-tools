@@ -1,5 +1,7 @@
 """Estimate a fluorescent band's midpoint plane independently of any reference."""
 
+from .quality import stack_flags
+
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -34,6 +36,7 @@ def analyze_stack(path, xy=None, step=None, threshold=100, *, retain=False):
     result = measure(data, pixel, depths, threshold)
     result.summary.update(
         stack=str(path),
+        quality_flags=stack_flags(data, pixel),
         z_origin="stage" if Path(path).suffix.lower() == ".xml" else "first plane",
     )
     return (result, data) if retain else result

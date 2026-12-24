@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 import tifffile
 
 from plane_finder.inputs import read_input
-from plane_finder.match import match
+from plane_finder.match import holder_guidance, match
 from plane_finder.view import export
 
 
@@ -21,6 +21,28 @@ class PlaneTests(unittest.TestCase):
         self.vol = gaussian_filter(
             np.random.default_rng(8).normal(size=(25, 128, 144)).astype("f"), (2, 2, 2)
         )
+
+    def test_holder_guidance(self):
+        fit = dict(
+            flat_r=0.827,
+            tilted_r=0.838,
+            quadrant_gains=[0.016, 0.008, -0.031, -0.011],
+            tilt_limit_reached=True,
+            warnings=["Tilt sensitive to region."],
+        )
+        advice = holder_guidance(fit)
+        self.assertIn("2 of 4", advice)
+        self.assertIn("slope limit", advice)
+        fit.update(quadrant_gains=[0.01] * 4, warnings=[], tilt_limit_reached=False)
+        self.assertIn("Verify before", holder_guidance(fit))
+        for change in (
+            dict(tilt_limit_reached=True),
+            dict(warnings=["Unstable"]),
+            dict(tilted_r=0.8),
+            dict(quadrant_gains=[np.nan] * 4),
+        ):
+            self.assertIn("unchanged", holder_guidance(fit | change))
+        self.assertIn("unchanged", holder_guidance({}))
 
     def test_scaled_tiff(self):
         ref = self.folder / "ref.ome.tif"
@@ -85,6 +107,7 @@ class PlaneTests(unittest.TestCase):
             r.summary["delta_y_um"], 0.032 * (r.ref.shape[0] - 1), delta=0.8
         )
         self.assertGreater(r.summary["tilted_r"], r.summary["flat_r"])
+        self.assertIn("holder_guidance", r.summary)
         self.assertAlmostEqual(r.summary["span_um"], np.ptp(r.depth_map), places=4)
 
         self.assertEqual(r.frame_at(72, 64), 13)

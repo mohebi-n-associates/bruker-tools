@@ -10,7 +10,7 @@ imports. Neither mode moves hardware, starts acquisitions or changes settings.
 
 ## ROI Recovery in 0.7.0
 
-Choose **ROI Recovery… → Import Suite2p…** on a trusted plane folder and
+Choose **ROI Recovery → Import Suite2p…** on a trusted plane folder and
 **Save reference…** once. The [first-day guide](TUTORIAL.md#save-the-first-day-reference)
 covers calibration, file choices and cell IDs. On later days open the saved
 `reference.npz` and a completed stack. Predict visibility across all accepted
@@ -20,18 +20,30 @@ cell identity independently. See the [worked example](TUTORIAL.md#recover-rois-o
 
 ## Imaging Optimization
 
-Open the [Leveling assistant](TUTORIAL.md#level-the-preparation) for a digital
-level, manual orientation calibration and a before/after comparison on shared
-tiles. Verify image axes and Z sign on the rig before using relative edge
-adjustments. The fitted layer can differ from the physical mounting surface.
+Select a completed Z-stack in **Plane Match**, open **Slab Geometry** and
+choose **Optimize this stack**. You can switch between the five main tabs
+without losing your results. Use **ROI Recovery** for previous masks and
+**Imaging Optimization** for stack-only measurements.
 
-Choose **Slab Geometry → Imaging Optimization…** with a completed stack.
-Plan one to eight planes, simulate leveling, inspect roughness, candidate
-cell density, detail, apparent decay, clipping, stripes, motion and vessel-like
-landmarks. Compare a second calibrated stack for changes in layer position
-and width. Save the plots, TIFFs and measurement tables separately from the
-geometry report. See the [worked example](TUTORIAL.md#optimize-an-imaging-session)
-and [implementation plan](OPTIMIZATION.md).
+- **Plane planner** selects one to eight acquired frames for fluorescence
+  coverage. Check any row marked **Review** before relying on that depth.
+- **[Virtual tilt](TUTORIAL.md#simulate-leveling-and-inspect-roughness)**
+  compares the best acquired frame with tilted and curved reconstructions.
+  Compare tile coverage, candidate spots in the common area and held-out
+  errors. The curved preview combines depths. A holder rotation cannot
+  reproduce it.
+- **[Scan quality](TUTORIAL.md#inspect-scan-quality-and-motion)** and **Cell
+  visibility** help investigate red markers for abrupt detail loss, fewer
+  spots or unusual XY steps. Flagged frames remain in the analysis.
+- **[Leveling](TUTORIAL.md#level-the-preparation)** compares measurements on
+  shared tiles before and after an adjustment. Verify image axes and Z sign
+  on the rig before using relative edge adjustments. The fitted layer can
+  differ from the physical mounting surface.
+
+**[Save report…](TUTORIAL.md#save-an-optimization-report)** exports plots,
+TIFFs and tables, including the curved reconstruction when available,
+a per-frame review indicator and reasons for each flag. See the
+[worked example](TUTORIAL.md#optimize-an-imaging-session).
 
 ## Run
 
@@ -75,10 +87,11 @@ plane-finder
 
 ## Slab Geometry · Z-stack only
 
-Click **Slab Geometry…** with a completed Z-stack selected, or click it with
-no files loaded to choose one. No reference or PrairieLink connection is needed.
-The dialog analyzes immediately. Use **Analyze geometry** again after changing
-the contrast threshold. Closing the dialog preserves the previous match.
+Open the **Slab Geometry** tab with a completed Z-stack selected, or choose one
+when prompted. No reference or PrairieLink connection is needed. Use **Analyze
+geometry** again after changing the contrast threshold. To add a stack, choose
+it in Plane Match and click **Analyze slab**. **Optimize this stack** opens its
+analysis under **Imaging Optimization**. Switching tabs preserves your work.
 
 ```sh
 plane-finder --geometry --stack ZSeries.xml --output geometry-report
