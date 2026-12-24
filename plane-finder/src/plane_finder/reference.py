@@ -2,11 +2,14 @@
 
 from dataclasses import dataclass, asdict
 from pathlib import Path
+import xml.etree.ElementTree as ET
 import csv
 import json
 import re
 import numpy as np
 import tifffile
+
+from .inputs import pixel_size
 
 
 @dataclass
@@ -22,6 +25,7 @@ class Reference:
     source: str
     cell_ids: np.ndarray
     activity_source: str
+    scale_source: str = "Saved reference"
 
     def validate(self):
         h, w = self.mean.shape
@@ -96,20 +100,97 @@ class Reference:
         return np.flatnonzero(keep)
 
 
+class MissingScale(ValueError):
+    """The registered image needs manual calibration."""
+
+
+def _positive(value):
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    try:
+        value = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return value if np.isfinite(value) and value > 0 else None
+
+
+def _xml_scale(folder, ops, shape):
+    paths = ops.get("data_path")
+    if paths is None:
+        paths = []
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    directories = {Path(d) for d in paths if d and Path(d).is_absolute()}
+    if not directories:
+        directories = {folder}
+        if folder.parent.name.lower() == "suite2p":
+            directories.add(folder.parent.parent)
+    scales = {}
+    for directory in directories:
+        for path in directory.glob("*.xml"):
+            try:
+                root = ET.parse(path).getroot()
+                if root.tag != "PVScan" or any(
+                    "zseries" in seq.get("type", "").lower().replace("-", "")
+                    for seq in root.findall(".//Sequence")
+                ):
+                    continue
+                scale = _positive(pixel_size(root))
+                if scale is None:
+                    continue
+                for key, size in zip(("linesPerFrame", "pixelsPerLine"), shape):
+                    node = root.find(f"./PVStateShard/PVStateValue[@key='{key}']")
+                    if node is not None and float(node.get("value")) != size:
+                        raise MissingScale(
+                            "Acquisition and reference dimensions differ."
+                        )
+                scales[scale] = path.name
+            except MissingScale:
+                raise
+            except (ET.ParseError, OSError):
+                continue
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise MissingScale(
+                    "Could not verify square pixels in the XML."
+                ) from exc
+    if len(scales) != 1:
+        raise MissingScale("No unique reference pixel size found in metadata.")
+    return next(iter(scales.items()))
+
+
+def _reference_scale(folder, ops, shape):
+    notes = folder / "registration_notes.json"
+    try:
+        metadata = json.loads(notes.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        metadata = {}
+    if isinstance(metadata, dict):
+        scale = _positive(metadata.get("um_per_px"))
+        if scale:
+            return scale, notes.name
+    if ops is None and (folder / "ops.npy").exists():
+        ops = np.load(folder / "ops.npy", allow_pickle=True).item()
+    for key in ("um_per_px", "um_per_pixel", "pixel_size_um", "micronsPerPixel"):
+        scale = _positive((ops or {}).get(key))
+        if scale:
+            return scale, f"ops.npy ({key})"
+    return _xml_scale(folder, ops or {}, shape)
+
+
 def suite2p(folder, pixel=None):
     """Only call on explicitly trusted folders. Suite2p object arrays use pickle."""
     folder = Path(folder)
-    notes = folder / "registration_notes.json"
-    if pixel is None and notes.exists():
-        pixel = json.loads(notes.read_text(encoding="utf8")).get("um_per_px")
-    if not pixel:
-        raise ValueError("Enter the first-day µm/pixel and import again.")
     stable = folder / "stable_images.npz"
+    ops = None
     if stable.exists():
         with np.load(stable, allow_pickle=False) as data:
             mean = data["mean"]
     else:
-        mean = np.load(folder / "ops.npy", allow_pickle=True).item()["meanImg"]
+        ops = np.load(folder / "ops.npy", allow_pickle=True).item()
+        mean = ops["meanImg"]
+    scale_source = "Manual"
+    if pixel is None:
+        pixel, scale_source = _reference_scale(folder, ops, mean.shape)
     cells = np.load(folder / "iscell.npy", allow_pickle=False)
     stat = np.load(folder / "stat.npy", allow_pickle=True)
     if cells.shape != (len(stat), 2):
@@ -154,6 +235,7 @@ def suite2p(folder, pixel=None):
         "/".join(folder.parts[-3:]),
         cell_ids,
         activity_source,
+        scale_source,
     ).validate()
 
 
@@ -194,7 +276,8 @@ def load_reference(path):
     with np.load(path, allow_pickle=False) as data:
         if "roi_version" not in data or data["roi_version"].item() != 1:
             raise ValueError("Choose reference.npz saved by ROI Recovery.")
-        values = {k: data[k] for k in Reference.__annotations__}
+        values = {k: data[k] for k in Reference.__annotations__ if k != "scale_source"}
+        values["scale_source"] = str(data.get("scale_source", "Saved reference"))
     values["pixel_um"] = float(values["pixel_um"])
     values["source"] = str(values["source"])
     values["activity_source"] = str(values["activity_source"])

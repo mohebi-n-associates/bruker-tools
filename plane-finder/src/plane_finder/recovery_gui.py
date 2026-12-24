@@ -6,9 +6,16 @@ from PyQt6 import QtWidgets as Q, QtCore as C
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from . import theme
-from .reference import suite2p, save_reference, load_reference
+from .reference import MissingScale, suite2p, save_reference, load_reference
 from .recovery import recover
 from .recovery_view import TABS, preview, draw, export
+
+
+def import_suite2p(path):
+    try:
+        return suite2p(path)
+    except MissingScale as exc:
+        return exc
 
 
 class RecoveryDialog(Q.QDialog):
@@ -176,17 +183,24 @@ class RecoveryDialog(Q.QDialog):
             != Q.QMessageBox.StandardButton.Yes
         ):
             return
+        self.submit(import_suite2p, (path,))
+
+    def manual_scale(self, reason):
         pixel, ok = Q.QInputDialog.getDouble(
             self,
             "Reference scale",
-            "First-day µm/pixel (0 uses registration_notes.json)",
+            f"{reason}\nEnter the registered reference image’s µm/pixel.",
             0,
             0,
             10000,
             8,
         )
-        if ok:
-            self.submit(suite2p, (path, pixel or None))
+        if ok and pixel > 0:
+            self.submit(suite2p, (self.worker.params[0], pixel))
+        else:
+            self.status.setText(
+                "Import canceled. A positive reference pixel size is required."
+            )
 
     def open_reference(self):
         path, _ = Q.QFileDialog.getOpenFileName(
@@ -240,7 +254,9 @@ class RecoveryDialog(Q.QDialog):
 
     def display(self, value):
         self.controls.setEnabled(True)
-        if isinstance(value, str):
+        if isinstance(value, MissingScale):
+            self.manual_scale(value)
+        elif isinstance(value, str):
             self.status.setText(value)
         elif self.worker.calculate is recover:
             self.inspector.clear()
@@ -256,8 +272,11 @@ class RecoveryDialog(Q.QDialog):
             self.select()
         else:
             self.ref = value
-            self.source.setText(value.source)
-            self.source.setToolTip(value.source)
+            label = (
+                f"{value.pixel_um:.8g} µm/px · {value.scale_source} · {value.source}"
+            )
+            self.source.setText(label)
+            self.source.setToolTip(label)
             self.clear()
 
     def clicked(self, event):
