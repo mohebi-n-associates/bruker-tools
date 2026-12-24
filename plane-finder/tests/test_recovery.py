@@ -167,7 +167,7 @@ class TestRecovery(unittest.TestCase):
 
     def test_gui_reuse(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from plane_finder.gui import Window, RecoveryDialog, Worker, Q
+        from plane_finder.gui import Window, Q
         from plane_finder.__main__ import analyze
 
         app = Q.QApplication.instance() or Q.QApplication([])
@@ -183,7 +183,19 @@ class TestRecovery(unittest.TestCase):
             ),
             analyze,
         )
-        win = RecoveryDialog(main, Worker)
+        from plane_finder.match import match
+
+        stack = tifffile.imread(self.path)
+        main.show_result(match(self.mean, 1.5, stack, 1.5, np.arange(len(stack))))
+        self.assertTrue(main.pages.isTabEnabled(main.map_index))
+        main.open_map()
+        axes = main.map_axes
+        self.assertIsNotNone(axes)
+        main.choose_frame(SimpleNamespace(inaxes=axes, button=1, xdata=30, ydata=30))
+        self.assertIs(main.pages.currentWidget(), main.match_page)
+        frame = main.slider.value()
+        win = main.recovery
+        main.pages.setCurrentWidget(win)
         notes = self.p / "registration_notes.json"
         notes.write_text('{"um_per_px":1.2}')
         with (
@@ -227,9 +239,26 @@ class TestRecovery(unittest.TestCase):
         )
         self.assertEqual(win.tabs.currentIndex(), 1)
         win.inspector.setCurrentIndex(2)
+        result = win.result
+        main.pages.setCurrentWidget(main.match_page)
+        self.assertEqual(main.slider.value(), frame)
+        main.open_map()
+        self.assertIs(main.map_axes, axes)
+        main.pages.setCurrentWidget(main.match_page)
+        main.paths[1].setText("another.xml")
+        self.assertFalse(main.pages.isTabEnabled(main.map_index))
+        main.pages.setCurrentWidget(win)
+        self.assertIs(win.result, result)
+        self.assertEqual(win.inspector.currentIndex(), 2)
+        self.assertEqual(win.tabs.currentIndex(), 1)
+        self.assertEqual(win.path.text(), str(self.path))
         win.tabs.setCurrentIndex(2)
         win.group.setCurrentIndex(4)
         self.assertFalse(win.save.isEnabled())
         self.assertTrue(win.ids.isEnabled())
-        win.close()
+        self.assertFalse(win.use_match.isHidden())
+        win.use_match.click()
+        self.assertTrue(win.use_match.isHidden())
+        self.assertEqual(win.path.text(), "another.xml")
+        self.assertIsNotNone(win.ref)
         main.close()

@@ -1,3 +1,4 @@
+from .plot_style import mark_review
 from pathlib import Path
 from .plot_style import metrics, style_axes
 import json
@@ -62,6 +63,8 @@ class Plot:
         chart.set(xlim=(1, len(r.stack)), ylabel="Pearson r", xlabel="Z frame")
         style_axes(chart)
         chart.legend(fontsize=9, frameon=False, loc="best")
+        self.flags = r.summary.get("quality_flags", [])
+        mark_review(chart, self.flags)
         self.mark = chart.axvline(1, color="#254669", ls=":")
         self.axes = [
             fig.add_axes([0.025 + 0.322 * i, 0.03, 0.306, 0.425]) for i in range(3)
@@ -79,6 +82,8 @@ class Plot:
             if oblique
             else f"Frame {frame}   ·   {r.depths[frame - 1]:.2f} µm"
         )
+        if not oblique and any(f["frame"] == frame for f in self.flags):
+            label += " · Review"
         for ax, img, title in zip(
             self.axes,
             [self.a, b, np.dstack([self.a, b, self.a])],
@@ -116,12 +121,12 @@ def draw_map(fig, r):
     fig.text(
         0.05,
         0.808,
-        f"Predicted Z frame    ·    {r.ref.shape[1] * r.pixel:.0f} × {r.ref.shape[0] * r.pixel:.0f} µm overlap",
+        f"Contours by Z frame    ·    {r.ref.shape[1] * r.pixel:.0f} × {r.ref.shape[0] * r.pixel:.0f} µm overlap",
         color=ink,
         size=11,
         weight="bold",
     )
-    ax = fig.add_axes([0.035, 0.14, 0.425, 0.61])
+    ax = fig.add_axes([0.035, 0.19, 0.425, 0.57])
     ax.imshow(stretch(r.ref), cmap="gray", vmin=0, vmax=1)
     ax.set_axis_off()
 
@@ -146,7 +151,7 @@ def draw_map(fig, r):
         ax.clabel(
             lines, manual=points, fmt="%.0f" if high - low >= 7 else "%.1f", fontsize=11
         )
-    chart = fig.add_axes([0.55, 0.24, 0.405, 0.49])
+    chart = fig.add_axes([0.55, 0.28, 0.405, 0.45])
     chart.set_title("Match at fixed center depth", color=ink, pad=12)
     if r.tilt_curve is not None:
         x, y = r.tilt_curve.T
@@ -171,10 +176,13 @@ def draw_map(fig, r):
         chart.text(0.5, 0.5, "No resolved tilt direction", ha="center")
     fig.text(
         0.05,
-        0.077,
-        "Contours show fitted frame numbers. Negative angles reverse the fitted direction.",
+        0.135,
+        f"Optimized structural r    ·    Flat {s['flat_r']:.3f}    ·    Tilted {s['tilted_r']:.3f}      |      Curve holds center depth fixed.",
         color=ink,
         size=10,
+    )
+    fig.text(
+        0.05, 0.079, s["holder_guidance"], size=10, color=ink, weight="bold", wrap=True
     )
     fig.text(0.05, 0.028, " ".join(s["warnings"]), size=9, color="#a24514", wrap=True)
     return ax

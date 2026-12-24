@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 import cv2
 import numpy as np
-from scipy.ndimage import map_coordinates, maximum_filter
+from scipy.ndimage import map_coordinates
 from .geometry import Geometry, measure
 from .inputs import read_input
+from .quality import blur, translation, spots, frame_metrics
 
 
 def choose(scores, threshold, count):
@@ -43,13 +44,17 @@ def choose(scores, threshold, count):
     return single, sorted(selected)
 
 
+def surface_design(u, v):
+    return np.column_stack((np.ones_like(u), u, v, u * u, v * v, u * v))
+
+
 def surface_errors(g):
     """Hold out contiguous blocks to assess whether curvature generalizes."""
     y, x = np.indices(g.valid.shape)
     block = (4 * (y // 4) + x // 4)[g.valid]
     u, v = g.x[g.valid], g.y[g.valid]
     z = g.mid[g.valid]
-    design = np.column_stack((np.ones_like(u), u, v, u * u, v * v, u * v))
+    design = surface_design(u, v)
     errors = []
     for k in (3, 6):
         pred = np.empty_like(z)
@@ -61,10 +66,6 @@ def surface_errors(g):
             pred[~train] = design[~train, :k] @ coef
         errors.append(float(np.mean((pred - z) ** 2) ** 0.5))
     return errors
-
-
-def blur(a, sigma):
-    return cv2.GaussianBlur(a, (0, 0), sigma)
 
 
 def landmarks(projection, pixel):
@@ -80,27 +81,6 @@ def landmarks(projection, pixel):
         strong, weak = (xx + yy + diff) / 2, (xx + yy - diff) / 2
         response = np.maximum(response, (strong - 2 * abs(weak)) * sigma**2)
     return response
-
-
-def translation(a, b):
-    """Return apparent shift of b relative to a, and phase peak response."""
-    h, w = a.shape
-    window = cv2.createHanningWindow((w, h), cv2.CV_32F)
-    (x, y), r = cv2.phaseCorrelate(a - blur(a, 4), b - blur(b, 4), window)
-    if not np.isfinite([x, y, r]).all() or r < 0.1 or abs(x) > w / 4 or abs(y) > h / 4:
-        return np.nan, np.nan, 0.0
-    return x, y, r
-
-
-def spots(image, sigma, cutoff):
-    band = blur(image, sigma) - blur(image, 2 * sigma)
-    radius = max(1, round(1.5 * sigma))
-    mask = (band > cutoff) & (band == maximum_filter(band, 2 * radius + 1))
-    mask[:radius] = mask[-radius:] = False
-    mask[:, :radius] = mask[:, -radius:] = False
-    # Count a flat-topped maximum once even for saturated images.
-    _, _, _, centers = cv2.connectedComponentsWithStats(mask.astype("uint8"))
-    return np.rint(centers[1:, ::-1]).astype(int)
 
 
 @dataclass
@@ -122,46 +102,11 @@ def analyze(g, raw, diameter=12, ceiling=0):
     if not ceiling and raw.dtype.kind in "iu":
         ceiling = int(np.iinfo(raw.dtype).max)
     stack = raw.astype("f", copy=False)
-    n, h, w = stack.shape
-    sigma = max(0.7, diameter / (4 * pixel))
-    if max(sigma, 10 / pixel) > min(h, w) / 2:
-        raise ValueError("Check pixel size and spot diameter against the field size.")
+    n = len(stack)
     projection = stack.mean(0)
-    # Fixed cutoff for all frames, including the virtual reconstruction.
-    sample = np.stack(
-        [
-            (blur(a, sigma) - blur(a, 2 * sigma))[::4, ::4]
-            for a in stack[:: max(1, n // 40)]
-        ]
+    curves, detections, sigma, cutoff, flags = frame_metrics(
+        stack, pixel, diameter, ceiling
     )
-    cutoff = max(0.0, float(np.percentile(sample, 99.7)))
-    detections = []
-    rows = []
-    for i, a in enumerate(stack):
-        points = spots(a, sigma, cutoff)
-        detections.append(points)
-        smooth = blur(a, 1)
-        detail = cv2.Laplacian(smooth, cv2.CV_32F).std()
-        residual = a - smooth
-        noise = np.median(abs(residual - np.median(residual))) * 1.4826
-        stripe = max(residual.mean(0).std(), residual.mean(1).std())
-        dx, dy, r = translation(stack[i - 1], a) if i else (np.nan, np.nan, 0)
-        rows.append(
-            [
-                a.mean(),
-                detail,
-                len(points),
-                len(points) * 1e6 / (w * h * pixel**2),
-                noise,
-                stripe,
-                100 * np.mean(a >= ceiling) if ceiling else np.nan,
-                dx * pixel,
-                dy * pixel,
-                r,
-            ]
-        )
-    names = "mean sharpness spots spots_per_mm2 noise stripe ceiling_pct dx_um dy_um response".split()
-    curves = dict(zip(names, np.array(rows).T))
     # Never integrate a rejected step. Restart at zero after each gap.
     for axis in "xy":
         steps = curves[f"d{axis}_um"]
@@ -185,6 +130,7 @@ def analyze(g, raw, diameter=12, ceiling=0):
         )
     clipped = (g.profiles[[0, -1]] >= 0.5).any(0) & (g.amplitude > s["threshold"])
     summary = dict(
+        quality_flags=flags,
         diameter_um=diameter,
         sigma_px=sigma,
         cutoff=cutoff,
@@ -200,16 +146,39 @@ def analyze(g, raw, diameter=12, ceiling=0):
 
 
 def reslice_scores(g, slope):
-    scores = g.profiles[:, g.valid]
     s = g.summary
     # Search all integer center frames along the fitted slope. Out-of-stack
     # tiles fail coverage and stay in the denominator.
     offset = slope * (g.plane[g.valid] - s["center_um"]) / s["step_um"]
+    return offset_scores(g, offset)
+
+
+def offset_scores(g, offset):
+    scores = g.profiles[:, g.valid]
     frames = np.arange(len(scores))[:, None] + offset
     virtual = map_coordinates(
         scores, [frames, np.broadcast_to(np.arange(len(offset)), frames.shape)], order=1
     )
     return virtual
+
+
+def quadratic_surface(x, y, coeff):
+    a, b, c, d, e, f = coeff
+    return a + b * x + c * y + d * x * x + e * y * y + f * x * y
+
+
+def quadratic_image(scan, info):
+    if info["quadratic_center"] is None:
+        return None
+    s = scan.geometry.summary
+    _, h, w = scan.stack.shape
+    y, x = np.indices((h, w), dtype=float)
+    coef = info["quadratic_coefficients"]
+    depth = quadratic_surface(
+        (x + 0.5 - w / 2) * s["pixel_um"], (y + 0.5 - h / 2) * s["pixel_um"], coef
+    )
+    z = info["quadratic_center"] - 1 + (depth - coef[0]) / s["step_um"]
+    return map_coordinates(scan.stack, [z, y, x], order=1, cval=np.nan)
 
 
 def plan(scan, threshold=0.9, count=2, slope=1.0):
@@ -237,6 +206,27 @@ def plan(scan, threshold=0.9, count=2, slope=1.0):
     )
     image = map_coordinates(scan.stack, [z, y, x], order=1, cval=np.nan)
     valid = np.isfinite(image)
+    quadratic = dict(
+        quadratic_center=None,
+        quadratic_coefficients=None,
+        quadratic_coverage=None,
+        quadratic_spots=None,
+        quadratic_curve=None,
+    )
+    if scan.summary["surface_cv_um"] is not None:
+        design = surface_design(g.x[g.valid], g.y[g.valid])
+        coef = np.linalg.lstsq(design, g.mid[g.valid], rcond=None)[0]
+        curved = offset_scores(g, (design @ coef - coef[0]) / s["step_um"])
+        best = choose(curved, threshold, 1)[0]
+        curve = (curved >= threshold).mean(1)
+        quadratic.update(
+            quadratic_center=best + 1,
+            quadratic_coefficients=coef.tolist(),
+            quadratic_coverage=float(curve[best]),
+            quadratic_curve=curve.tolist(),
+        )
+        curved_image = quadratic_image(scan, quadratic)
+        valid &= np.isfinite(curved_image)
     # Avoid introducing artificial detections at missing-data boundaries.
     radius = int(np.ceil(8 * scan.summary["sigma_px"]))
     common = cv2.erode(
@@ -249,7 +239,18 @@ def plan(scan, threshold=0.9, count=2, slope=1.0):
     def visible(p):
         return p[common[tuple(p.T)]]
 
+    if quadratic["quadratic_center"] is not None:
+        quadratic["quadratic_spots"] = len(
+            visible(
+                spots(
+                    np.nan_to_num(curved_image),
+                    scan.summary["sigma_px"],
+                    scan.summary["cutoff"],
+                )
+            )
+        )
     info = dict(
+        **quadratic,
         slope_fraction=slope,
         angle_deg=float(
             np.degrees(np.arctan(slope * np.tan(np.radians(s["tilt_deg"]))))

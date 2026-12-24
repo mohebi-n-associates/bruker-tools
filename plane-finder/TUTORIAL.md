@@ -14,17 +14,25 @@
 | How much does brightness change across the image? | Z-stack alone | [Check field uniformity](#check-field-uniformity) |
 | What is a calibration TIFF and what does it measure? | Z-stack plus a uniform fluorescent reference | [Calibrate the field](#calibrate-the-field) |
 | Which planes give the best coverage and detail? | Completed Z-stack | [Imaging Optimization](#optimize-an-imaging-session) |
+| Does a curved surface improve the fit? | Completed Z-stack | [Compare the three previews](#simulate-leveling-and-inspect-roughness) |
+| What does the red triangle mean? | Completed Z-stack | [Review flagged frames](#inspect-scan-quality-and-motion) |
 | Which edge is high and did leveling help? | Stack and optional repeat | [Mechanical leveling](#level-the-preparation) |
 | Has the layer changed between sessions? | Two comparable Z-stacks | [Repeat stack](#compare-a-repeat-stack) |
 | Can I use the image displayed in Prairie View? | A live local PrairieLink connection on Windows | [Import a snapshot](#import-a-snapshot) |
 
 ## Start here
 
+Use the top tabs to switch between **Plane Match**, **ROI Recovery** and **Tilt Map**. Switching preserves your results, frame and ROI selection. Tilt Map becomes available after a successful tilt fit. Click its image to inspect a frame in Plane Match, then switch back to the map at any time.
+
+**Slab Geometry** and **Imaging Optimization** also have permanent tabs. Open Slab Geometry to analyze your first stack. Imaging Optimization becomes available after a successful fit. To add another stack, choose it in Plane Match and click **Analyze slab**, then **Optimize this stack** if needed. Each analysis keeps its own filename tab. Switching main tabs returns you to your last selection. Use the × next to a filename to close that analysis after saving. The window close button exits the entire session. Save reports and reusable references before quitting.
+
 **Windows rig.** Choose **Applications → Plane Finder** in Prairie View. The window opens on demand. A completed scan stays on disk until you select it. Start in **Offline** mode for all saved-file workflows, including calibration.
 
 **Lab Mac.** Double-click `Plane Finder.command`. The same analysis works without Prairie View.
 
 ![Choose Find plane for whole-image registration, Slab Geometry for one stack or ROI Recovery for previous masks.](docs/images/welcome.png)
+
+**Follow the two input rows above.** With a stack alone, leave **Reference** empty, click **Browse…** on the second row and choose the Z-series XML. Click **Analyze slab** at the right of that row. The **Imaging Optimization** tab becomes available once the slab fit succeeds. For a return visit with a reference, fill both rows and choose **Find plane** instead.
 
 **If the menu item is missing**, install the package following the Windows roadmap. In Prairie View, open **Tools → Actions… → Application Menu Extensions**. Add an action named **Plane Finder**, select the installed `.venv\Scripts\plane-finder.exe`, leave **Arguments** blank and save. Leave Plane Finder unassigned to scan triggers. Menu integration and physical hardware reads still need confirmation on the rig.
 
@@ -39,13 +47,13 @@
 
 **Coordinates.** Frames start at 1. X increases to the right and Y toward the bottom. A positive Z difference means a larger Z coordinate. Check what that means on your rig. For example, frame 76 is 75 steps from the first plane. At a step of −1 µm its relative Z would be −75 µm.
 
-**Example data.** The operator screenshots use IM-1146, channel 2. The stack is the November 25 ZSeries ending in 015, with 193 planes at +1 µm spacing. The reference is the November 27 TSeries ending in 010. This deliberately pairs a later mean with an earlier stack to reproduce a known result. For a return visit, use your previous mean with today's stack. Historical stage coordinates belong only to the original acquisition.
+**Example data.** The main worked example and screenshots use IM-1146, channel 2. The stack is the November 25 ZSeries ending in 015, with 193 planes at +1 µm spacing. The reference is the November 27 TSeries ending in 010. This deliberately pairs a later mean with an earlier stack to reproduce a known result. For a return visit, use your previous mean with today's stack. Historical stage coordinates belong only to the original acquisition.
 
 ## Save the first-day reference
 
 Run Suite2p once on a good recording. Finish curation before saving a baseline. A region of interest (ROI) is a set of image pixels assigned to one candidate cell. Use the registered mean and masks from **the same processing run**.
 
-1. Open **ROI Recovery… → Import Suite2p…**. Select the folder containing `stat.npy` and `iscell.npy`, usually `suite2p/plane0`. A stack is optional at this stage. Only import your own trusted Suite2p output. Loading Python object arrays can execute code.
+1. Open **ROI Recovery → Import Suite2p…**. Select the folder containing `stat.npy` and `iscell.npy`, usually `suite2p/plane0`. A stack is optional at this stage. Only import your own trusted Suite2p output. Loading Python object arrays can execute code.
 2. Check the µm/pixel and source shown beside **Save reference…**. Plane Finder checks `registration_notes.json`, then explicit pixel sizes in `ops.npy`, then Prairie View acquisition XML. If it cannot determine a unique scale, enter the **registered reference image’s** µm/pixel after any resizing. The new stack has its own calibration.
 3. Check the folder name, accepted cell count, scale and overlay. The app prefers the `mean` image in `stable_images.npz`. Otherwise it reads `meanImg` from `ops.npy`. If the outlines miss the bright structures, check for a different crop, channel or Suite2p run.
 4. Click **Save reference…** and choose a parent folder. Keep the timestamped folder with the animal and field records. Give each field a separate baseline.
@@ -64,7 +72,7 @@ Run Suite2p once on a good recording. Finish curation before saving a baseline. 
 
 **No new Suite2p run or long functional recording is required to make this prediction.** Use the same channel and an overlapping field. Capture a stack spanning the expected depth with clear anatomy on both sides.
 
-1. Open **ROI Recovery… → Open reference…** and choose the saved `reference.npz`. The main window's Reference field is independent. ROI Recovery copies the current Z-stack path and calibration fields when opened.
+1. Open **ROI Recovery → Open reference…** and choose the saved `reference.npz`. The main window's Reference field is independent. ROI Recovery copies the Plane Match stack and calibration when the stack field is empty. If you change stacks in Plane Match, click **Use Plane Match stack** in ROI Recovery to replace its stack and clear the old prediction. Your imported reference stays loaded.
 2. Browse to the new Z-series XML or grayscale stack TIFF. Use metadata where available. For a plain TIFF enter the stack µm/pixel and signed µm/step. Check scan direction and avoid mixing physical and relative Z.
 3. Choose **All cells** for a first pass, leave **Minimum r** at 0.45 and click **Predict recovery**. Read warnings under the chart.
 4. Click the curve to compare neighboring frames. Click a mask in the right image to open **Inspect ROI**. Inspect several landmarks across the field. Check that neighboring bright structures have not been mistaken for the desired cells.
@@ -185,6 +193,12 @@ Click **Tilt map…** to enlarge the contour map. The fit spans approximately fr
 
 ![After a click near contour 81, the middle panel shows frame 81. The global recommendation stays at 76.](docs/images/local-frame.png)
 
+### Should I adjust the holder?
+
+Read the recommendation under the match statistics or on **Tilt map…**. The flat and tilted scores each use their own optimized center depth. The graph holds the tilted center fixed, so its value at zero can differ from the optimized flat score.
+
+Plane Finder checks each quadrant by fitting the other three and testing the omitted region. Leave the holder unchanged if any region fails to improve, the fit reaches its slope limit, the overall score fails to improve, or a warning remains. Even four improvements can be small. Repeat the scan and check whether the target cells benefit before considering a change. The fitted angle describes relative image geometry. For physical directions, check the baseline and verified platform orientation in [Leveling](#level-the-preparation).
+
 ### How the tilt fit works
 
 - **Search volume.** The fit requires at least seven planes, a structural peak of at least 0.30 and at least two frames on either side of that peak. It uses up to 32 neighboring planes in each direction with XY alignment fixed. It smooths the structural stack along Z with a Gaussian of σ = 1.5 frames.
@@ -206,7 +220,7 @@ Click **Tilt map…** to enlarge the contour map. The fit spans approximately fr
 Use this workflow with a **Z-stack alone**, including on the first visit. It asks how the fluorescent layer sits within the volume. Relative tilt asks which oblique slice matches another image. These two angles can differ.
 
 1. Leave **Reference** empty. Select the Z-series XML or a calibrated grayscale stack.
-2. Click **Slab Geometry…** beside the Z-stack row. The analysis runs immediately. The main window's **Estimate tilt** checkbox only affects reference matching.
+2. Click **Analyze slab** beside the Z-stack row. The analysis runs immediately. The main window's **Estimate tilt** checkbox only affects reference matching.
 3. Start with **Minimum contrast** at 100 for this example. To change it, enter a value in the file's intensity units and click **Analyze geometry**. Save first if you have loaded a calibration.
 
 ![Only the Z-stack row is filled. Slab Geometry opens without a reference.](docs/images/geometry-inputs.png)
@@ -280,7 +294,7 @@ In **Slab Geometry**, select **Field Uniformity**. Start with the map on the lef
 
 ### Load and check the calibration
 
-Open **Slab Geometry…** with the tissue Z-stack. After the analysis finishes, click **Load calibration TIFF…** and choose the prepared file. The **Calibration** tab becomes available. If it remains disabled, check the error message and the file requirements below.
+Open **Slab Geometry** with the tissue Z-stack. After the analysis finishes, click **Load calibration TIFF…** and choose the prepared file. The **Calibration** tab becomes available. If it remains disabled, check the error message and the file requirements below.
 
 ![Synthetic calibration example. The upper metrics and brightness profiles describe the calibration image. The width histogram continues to describe the tissue.](docs/images/calibration.png)
 
@@ -306,9 +320,9 @@ Open **Slab Geometry…** with the tissue Z-stack. After the analysis finishes, 
 
 ## Optimize an imaging session
 
-**Start with the question you want to answer.** To revisit the same structures, use **Find plane** with a reference. To choose a new imaging depth, load only a completed stack and open **Slab Geometry → Imaging Optimization…**. Wait for the maps to appear. Check the usable tile count, geometry warnings and **Scan quality** before interpreting coverage.
+**Start with the question you want to answer.** To revisit the same structures, use **Find plane** with a reference. To choose a new imaging depth, load only a completed stack and open **Slab Geometry → Imaging Optimization**. Wait for the maps to appear. Check the usable tile count, geometry warnings and **Scan quality** before interpreting coverage.
 
-The worked example uses the November 25 IM-1146 Z-series 015, channel 2, with 193 planes at 1 µm spacing in an 860 × 860 µm field. At minimum contrast 100, 220 of 256 tiles pass the geometry checks. If geometry fails, check the calibration, signal range and whether the scan crosses both edges of the fluorescent band. The optimization window requires a successful fit.
+The worked example uses the November 25 IM-1146 Z-series 015, channel 2, with 193 planes at 1 µm spacing in an 860 × 860 µm field. At minimum contrast 100, 220 of 256 tiles pass the geometry checks. If geometry fails, check the calibration, signal range and whether the scan crosses both edges of the fluorescent band. The optimization tab requires a successful fit.
 
 ### Plan one or several planes
 
@@ -319,11 +333,14 @@ The worked example uses the November 25 IM-1146 Z-series 015, channel 2, with 19
 
 ![Plane planner. The two dashed lines select frames 50 and 71. Orange tiles favor the higher Z frame.](docs/images/planner.png)
 
+**Read the planner from left to right.** In the upper-left plot, the teal curve shows individual acquired frames. Follow the two dashed lines to frames 50 and 71. The orange and purple curves show simulations. In the upper-right map, teal tiles favor frame 50 and orange tiles favor frame 71. The orange band along the lower edge explains why a second depth adds coverage. The red marker near frame 95 is a [quality warning](#inspect-scan-quality-and-motion) outside this pair.
+
 | Choice at 90% | Coverage | Interpretation |
 |---|---:|---|
 | Frame 54 | 141/220 (64.1%) | Best acquired single plane |
 | Frames 50 and 71 | 214/220 (97.3%) | Stage Z 1981.725 and 2002.725 µm, separated by 21 µm |
-| Virtual plane centered at 59 | 208/220 (94.5%) | Predicted coverage at the fitted slope |
+| Tilted preview centered at 59 | 208/220 (94.5%) | Predicted coverage at the fitted slope |
+| Curved preview centered at 55 | 211/220 (95.9%) | Predicted coverage with the quadratic fit |
 
 **How coverage works.** The app uses the smoothed, baseline-subtracted tile profiles from [Measure the slab](#measure-the-slab). Each tile's peak equals one. At each frame it counts tiles at or above the chosen fraction and divides by the usable count. Combined coverage counts a tile once if any planned frame qualifies. Adding individual percentages would double-count overlap.
 
@@ -335,11 +352,23 @@ Open **Virtual tilt**. Set **Fitted slope** to **0%** and update for a flat cont
 
 ![Virtual tilt. The matched display range lets you compare the acquired and resliced images. Residuals and prediction errors appear below.](docs/images/virtual.png)
 
-For each possible center frame, Plane Finder adds the scaled fitted Z offset at every tile center, converts it using the signed step, and linearly interpolates the tile profiles along Z. Samples outside the scan fail coverage. The best center maximizes coverage with the same tie rule as the single plane. The preview separately interpolates **raw pixels** at their own fitted depths. White gaps indicate missing data. The preview uses the acquired slice's 1st and 99.8th percentiles as display limits for both images.
+**Read the top row first.** Each column uses the same display limits and counts spots over the same image area. A center frame gives the depth at the middle of a simulated surface. The edges can sample other frames.
 
-In this example, the 2.70° reslice gives **118 candidate spots** over the common area versus **94** on frame 54. This comparison includes a change of center depth. Interpolation, background and sampling can also change the count. Check the exported image before interpreting any apparent gain. A virtual slice cannot predict the optics of a new physical acquisition.
+| Preview | Center frame | Tiles reaching 90% | Candidate spots |
+|---|---:|---:|---:|
+| Flat, acquired | 54 | 64.1% | 94 |
+| Tilted, 2.70° | 59 | 94.5% | 118 |
+| Curved, quadratic | 55 | 95.9% | 113 |
 
-**Is the layer curved?** Each residual is measured midpoint minus fitted midpoint. Their root mean square (RMS) describes roughness around the plane, here 4.80 µm. To check whether curvature predicts unseen areas, the app divides the 16 × 16 grid into sixteen blocks of 4 × 4 tiles. It leaves each block out in turn and fits two least-squares models on the remaining tiles. The quadratic adds X², XY and Y² to the plane. It pools squared prediction errors over held-out tiles and takes the square root. If a fit lacks independent data the comparison is unavailable. Here the plane scores 5.23 µm and the quadratic 5.37 µm. The extra curvature terms do not improve prediction.
+**Check the lower row before choosing a model.** On both maps, red means the measured midpoint is deeper in the positive Z direction than the fit, blue means the opposite and pale colors mean a small error. The maps share a color scale. The lower-right bars test prediction in areas left out of the fit. Lower is better.
+
+Here the curved surface covers three more tiles but finds five fewer spots than the tilted surface. Its held-out error rises from **5.23 to 5.37 µm**. Use the simpler tilted model to describe this stack. For an actual single-plane acquisition, start with frame 54 and verify your landmarks. For tracking previous cells, check **ROI Recovery** against the original masks. Coverage alone cannot establish cell identity.
+
+**Try the control.** Change **Fitted slope** to **0%**. The middle image should agree with the flat image. The curved preview uses the full quadratic fit and stays fixed. Restore **100%** for the comparison above. Both previews combine samples across depths. A holder rotation cannot reproduce a curved surface.
+
+**How the previews work.** For each surface, the app searches integer center frames and adds the fitted offset at each tile using the signed Z step. It interpolates tile profiles to score coverage and raw pixels to render the image. Out-of-stack tiles fail coverage. Missing pixels appear white. All previews use the flat frame’s 1st and 99.8th percentiles. Differences in center depth and interpolation can affect spot counts.
+
+**How the errors are checked.** The app divides the 16 × 16 grid into sixteen blocks of 4 × 4 tiles. It leaves each block out in turn and fits a plane and a quadratic surface to the remaining usable tiles. The quadratic adds X², XY and Y² terms. The bars show the root mean square of the held-out errors. If a fit lacks enough independent data, the curved comparison is unavailable.
 
 ### Check candidate cells and sharpness
 
@@ -347,16 +376,40 @@ Choose **Cell visibility**. Enter an approximate **Spot diameter** in µm and up
 
 ![Cell visibility. At 12 µm diameter, frame 60 has the most candidates and the highest detail score. The shaded region marks the fitted signal decline.](docs/images/visibility.png)
 
-- **Candidate spots.** Subtract two Gaussian-blurred images, with standard deviations σ and 2σ. Here σ is diameter divided by four times µm/pixel, with a 0.7 pixel minimum. Use a common cutoff equal to the larger of zero and the 99.7th percentile of sampled filter responses. Sampling takes every fourth row and column and every max(1, floor(frame count / 40)) frames starting with the first. Keep local maxima strictly above cutoff in a square of radius 1.5σ rounded to at least one pixel. Omit that border and merge adjoining maxima. The virtual comparison excludes areas within eight σ of missing pixels from both counts.
+**Follow the red band through the plots.** Near frames 94–95, the upper-right density trace and lower-left detail trace both dip. The lower-right mean signal follows a smoother decline. The orange shading on that last plot marks the interval used to estimate decay. The red band marks the frames to inspect.
+
+- **Candidate spots.** Subtract two Gaussian-blurred images, with standard deviations σ and 2σ. Here σ is diameter divided by four times µm/pixel, with a 0.7 pixel minimum. Use a common cutoff equal to the larger of zero and the 99.7th percentile of sampled filter responses. Sampling takes every fourth row and column and every max(1, floor(frame count / 40)) frames starting with the first. Keep local maxima strictly above cutoff in a square of radius 1.5σ rounded to at least one pixel. Omit that border and merge adjoining maxima. The virtual comparison excludes areas within eight σ of missing pixels from all counts.
 - **Density.** Divide detections per slice by the full field area in mm². Frame 60 has 99 candidates across 0.7396 mm², or 133.9/mm². The same cell can appear on multiple slices. Avoid summing these counts as a population estimate.
 - **Sharpness.** Smooth each frame with a one-pixel Gaussian and measure the standard deviation of its Laplacian. Larger values indicate stronger fine detail. Brightness and noise can influence this score.
 - **Apparent attenuation.** Take the whole-frame mean at each depth and subtract the minimum of that curve. Starting at the peak, fit the natural log of the remaining signal against distance traveled until just before the first value below half height. The fit requires at least four samples and a crossing. Here frames 58–104 give about −0.0152 per µm. The acquisition direction, tissue boundaries and labeling influence this slope. It cannot isolate optical attenuation.
 
 ### Inspect scan quality and motion
 
+A red triangle and shaded band mark acquired frames worth checking. The app keeps them in the analysis. The text below the plots gives the frame numbers and reasons. Hover over the bottom caption in Imaging Optimization for the full list.
+
+1. In **Cell visibility**, compare the marked frames with their neighbors on the density and detail plots.
+2. Switch to **Scan quality**. Follow the same red band down to the XY trace and clipping plot. For this example, compare frames 94–95 with 93 and 96 in the source stack. Check whether familiar landmarks shift, blur or fade.
+3. Return to **Plane planner**. If a planned row says **Review**, inspect the source slices before using that depth. In **Plane Match** and **ROI Recovery**, the same markers appear on the frame plots. **Slab Geometry** lists flags in its caption.
+
 Open **Scan quality**. If you know the maximum recorded detector value, enter it under **Pixel ceiling** and update. **Auto** uses the integer file type's maximum. For example, a 16-bit TIFF can store 65535 even if the instrument clips earlier. Floating-point images require an explicit limit. A zero percentage at the file limit alone cannot establish that the detector stayed linear.
 
 ![Scan quality. Check the noise and stripe curves against intensity, then inspect jumps and the clipping percentage.](docs/images/quality.png)
+
+**In this screenshot**, all 192 consecutive XY estimates passed registration. The red band still appears because detail and spot count dipped together. The bottom-right trace shows 0% at the storage ceiling of 65535. Enter the detector ceiling and click **Update** to check clipping at a lower limit.
+
+**What if a selected frame is flagged?** The following report uses a copy of the example stack with simulated blur added to frames 49–51. The original acquisition is unchanged.
+
+![Simulated blur example. A red band overlaps the dashed line at 50 and the planner marks the first table row for review.](docs/images/review-example.png)
+
+Look at the pink **50 · Review** row at lower right. Frame 50 still contributes to the pair’s 97.3% coverage. Inspect the marked range against frames 48 and 52. A high coverage score can coexist with poor detail.
+
+| Review reason | Trigger |
+|---|---|
+| Detail and spot count dip | Detail below 90% of baseline and count at or below 85% of baseline, with a baseline of at least 10 spots |
+| Severe detail dip | Detail below 65% of baseline even when the combined check does not trigger |
+| Unusual XY step | Accepted displacement of at least 1.5 pixels and more than four times the median of at least three nearby accepted steps |
+
+The dip checks use up to six frames on either side. For each metric, take the second-highest value on each side and use the lower of those two values. These checks need at least two neighbors on each side. Plane Match, ROI Recovery and Slab Geometry use a 12 µm spot diameter. Imaging Optimization uses the selected diameter, so flags can change. Dim signal and anatomy can also trigger review.
 
 | Readout | Calculation and interpretation |
 |---|---|
@@ -371,6 +424,8 @@ Open **Scan quality**. If you know the maximum recorded detector value, enter it
 Open **Landmarks**. Look for a distinctive branch or bend that is also clear in the mean projection. Confirm it in individual frames. The motion plot sums accepted XY steps along Z, starting a new track after each gap. A slow trend can arise from oblique anatomy, changing focus or accumulated registration error. There is no independent measurement of stage drift.
 
 ![Landmarks. The dark curved structure near the lower left also appears in the colored ridge overlay.](docs/images/landmarks.png)
+
+**Trace the bend from the upper-left image to the lower-left overlay.** The bright curve in the upper-right response map follows the same dark branch. Use that bend as a landmark when comparing nearby frames. The red vertical band on the lower-right plot marks the same review range seen in **Cell visibility**.
 
 The app averages the stack and searches for dark linear valleys at Gaussian scales of 4 and 10 µm, each at least one pixel. Sobel second derivatives form a Hessian. At each scale the score is the larger eigenvalue minus twice the absolute smaller eigenvalue, multiplied by the squared scale in pixels and clipped at zero. The map retains the larger response across scales and highlights values above the 98th percentile. Shadows, cracks and gaps in labeling can also give a response.
 
@@ -388,7 +443,7 @@ The simulation recovered a median shift of 5.5 µm and the localized bump. The m
 
 ### Level the preparation
 
-Choose **Slab Geometry → Imaging Optimization… → Leveling**. You only need a completed Z-stack. The level shows the measured fluorescent layer. A naturally sloping layer or field curvature can give a tilt even on a level platform. For repeat imaging, compare with the baseline orientation before deciding whether to aim for zero.
+Choose **Slab Geometry → Imaging Optimization → Leveling**. You only need a completed Z-stack. The level shows the measured fluorescent layer. A naturally sloping layer or field curvature can give a tilt even on a level platform. For repeat imaging, compare with the baseline orientation before deciding whether to aim for zero.
 
 ![The November 25 stack before orientation calibration. The marker points toward increasing numerical Z in the image. Physical directions are withheld.](docs/images/level.png)
 
@@ -413,13 +468,13 @@ The app refits both midpoint planes on shared usable tile centers after XY regis
 
 ### Save an optimization report
 
-Click **Save report…** and select a parent directory. Open the new timestamped folder. It contains a PNG per available tab, the float TIFFs `virtual.tif`, `projection.tif` and `ridges.tif`, plus four measurement files.
+Click **Save report…** and select a parent directory. Open the new timestamped folder. It contains a PNG per available tab, the float TIFFs `virtual.tif`, `projection.tif` and `ridges.tif`, plus four measurement files. When the quadratic fit is available, the report also includes `quadratic.tif`.
 
 | File | What to use |
 |---|---|
-| `analysis.json` | Source paths, calibration, geometry, settings, plan, spot and repeat summaries |
-| `frames.csv` | One-based frames, calibrated Z, acquired and virtual coverage fractions, appearance scores, clipping, XY steps, tracks and phase response |
-| `tiles.csv` | Centered XY coordinates, strongest qualifying frame (0 below threshold, NaN excluded), roughness residuals and optional repeat changes |
+| `analysis.json` | Source paths, calibration, geometry, settings, plan, spot and repeat summaries, flagged frames and reasons in `analysis.quality_flags` |
+| `frames.csv` | One-based frames, calibrated Z, acquired, tilted and curved coverage fractions, `review` (1 flagged, 0 otherwise), appearance scores, clipping, XY steps, tracks and phase response |
+| `tiles.csv` | Centered XY coordinates, strongest qualifying frame (0 below threshold, NaN excluded), `residual_um` and, when available, `quadratic_residual_um`, plus optional repeat changes |
 | `candidates.csv` | One-based acquired frame and zero-based pixel row and column for each spot |
 
 Keep the JSON alongside the TIFFs for scale and orientation. A field calibration TIFF does not alter these measurements. Export each setting separately if you want to compare plans.
@@ -441,7 +496,7 @@ Keep the JSON alongside the TIFFs for scale and orientation. A field calibration
 
 ## Save and verify
 
-**Which result are you saving?** The main window exports the intensity winner even while the slider displays another slice. Record any manual override separately. The geometry window exports the active analysis and any loaded calibration.
+**Which result are you saving?** The main window exports the intensity winner even while the slider displays another slice. Record any manual override separately. The Slab Geometry tab exports the active analysis and any loaded calibration.
 
 | Button | Output | What to inspect |
 |---|---|---|

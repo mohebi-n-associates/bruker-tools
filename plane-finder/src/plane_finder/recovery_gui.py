@@ -1,8 +1,10 @@
 """On-demand reference preparation and cross-session recovery."""
 
+from .quality import review_note
+
 from datetime import datetime
 from pathlib import Path
-from PyQt6 import QtWidgets as Q, QtCore as C
+from PyQt6 import QtWidgets as Q
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from . import theme
@@ -18,15 +20,9 @@ def import_suite2p(path):
         return exc
 
 
-class RecoveryDialog(Q.QDialog):
+class RecoveryPage(Q.QWidget):
     def __init__(self, parent, worker):
         super().__init__(parent)
-        self.setWindowTitle("ROI Recovery")
-        self.resize(
-            C.QSize(1210, 920).boundedTo(
-                parent.screen().availableGeometry().size() * 0.95
-            )
-        )
         self.worker = worker(self)
         self.worker.done.connect(self.display)
         self.ref = self.result = self.chart = self.frame = None
@@ -64,14 +60,20 @@ class RecoveryDialog(Q.QDialog):
         bar.addWidget(self.source, 1)
         bar = row()
         bar.addWidget(theme.label("Z-stack", "label"))
-        self.path = Q.QLineEdit(parent.paths[1].text())
+        self.path = Q.QLineEdit()
         self.path.setPlaceholderText("Prairie View XML or grayscale stack TIFF")
         self.path.textChanged.connect(self.clear)
         bar.addWidget(self.path, 1)
         button(bar, "Browse…", self.browse)
+        self.use_match = Q.QPushButton("Use Plane Match stack")
+        self.use_match.setToolTip(
+            "Copy the stack and calibration from Plane Match. This clears the current prediction."
+        )
+        self.use_match.hide()
+        bar.addWidget(self.use_match)
         self.fields = []
-        for field, unit in zip(parent.fields[1:], ["µm/px", "µm/step"]):
-            line = Q.QLineEdit(field.text())
+        for unit in ("µm/px", "µm/step"):
+            line = Q.QLineEdit()
             line.setMaximumWidth(126)
             line.setPlaceholderText("Auto " + unit)
             line.textChanged.connect(self.clear)
@@ -332,6 +334,8 @@ class RecoveryDialog(Q.QDialog):
             "Candidate visibility only. Verify landmarks and masks. "
             + ("Click a mask to inspect it. " if tab == 0 else "")
             + " ".join(d["warnings"])
+            + " "
+            + review_note(self.result.registration.summary.get("quality_flags", []))
         )
 
     def write(self, reference):
@@ -349,9 +353,3 @@ class RecoveryDialog(Q.QDialog):
             Q.QMessageBox.information(self, "Saved", str(out))
         except Exception as exc:
             Q.QMessageBox.warning(self, "Save failed", str(exc))
-
-    def reject(self):
-        if not self.worker.isRunning():
-            super().reject()
-        else:
-            self.status.setText("Wait for processing to finish before closing.")

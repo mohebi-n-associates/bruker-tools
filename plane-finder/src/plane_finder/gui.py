@@ -1,7 +1,8 @@
+from .quality import review_note
 import sys
 from functools import partial
-from .optimization_gui import OptimizationDialog
-from .recovery_gui import RecoveryDialog
+from .optimization_gui import OptimizationPage
+from .recovery_gui import RecoveryPage
 from datetime import datetime
 from pathlib import Path
 from PyQt6 import QtWidgets as Q, QtCore as C
@@ -24,16 +25,13 @@ class Worker(C.QThread):
             self.done.emit(str(exc) or type(exc).__name__)
 
 
-class GeometryDialog(Q.QDialog):
+class GeometryPage(Q.QWidget):
+    optimization_requested = C.pyqtSignal()
+    availability_changed = C.pyqtSignal()
+
     def __init__(self, parent, params):
         super().__init__(parent)
         self.params = params
-        self.setWindowTitle("Slab Geometry · " + Path(params[0]).name)
-        self.resize(
-            C.QSize(1180, 880).boundedTo(
-                parent.screen().availableGeometry().size() * 0.94
-            )
-        )
         self.worker = Worker(self)
         self.worker.calculate = partial(analyze_stack, retain=True)
         self.worker.done.connect(self.display)
@@ -57,8 +55,8 @@ class GeometryDialog(Q.QDialog):
         self.save = Q.QPushButton("Save geometry…")
         self.save.clicked.connect(self.write)
         self.save.setObjectName("primary")
-        self.optimize = Q.QPushButton("Imaging Optimization…")
-        self.optimize.clicked.connect(self.open_optimization)
+        self.optimize = Q.QPushButton("Optimize this stack")
+        self.optimize.clicked.connect(self.optimization_requested)
         top.addWidget(self.optimize)
         top.addWidget(self.save)
         modes = Q.QHBoxLayout()
@@ -88,15 +86,11 @@ class GeometryDialog(Q.QDialog):
         surface.addWidget(self.canvas, 1)
         self.start()
 
-    def open_optimization(self):
-        dialog = OptimizationDialog(self, Worker, self.result, self.raw)
-        dialog.exec()
-        dialog.deleteLater()
-
     def clear(self):
         self.raw = None
         self.optimize.setEnabled(False)
         self.result = None
+        self.availability_changed.emit()
         self.save.setEnabled(False)
         self.load_flat.setEnabled(False)
         self.views.setEnabled(False)
@@ -124,6 +118,7 @@ class GeometryDialog(Q.QDialog):
             self.caption.setText(result)
             return
         self.result, self.raw = result
+        self.availability_changed.emit()
         self.optimize.setEnabled(True)
         self.save.setEnabled(True)
         self.views.setEnabled(True)
@@ -147,6 +142,11 @@ class GeometryDialog(Q.QDialog):
                 + Path(self.result.summary["calibration"]["path"]).name
             )
             draw_field(self.canvas.figure, self.result, i == 2)
+        self.caption.setText(
+            self.caption.text()
+            + " "
+            + review_note(self.result.summary.get("quality_flags", []))
+        )
         self.canvas.draw_idle()
 
     def calibrate(self):
@@ -179,12 +179,6 @@ class GeometryDialog(Q.QDialog):
             except Exception as exc:
                 Q.QMessageBox.warning(self, "Save failed", str(exc))
 
-    def reject(self):
-        if not self.worker.isRunning():
-            super().reject()
-        else:
-            self.caption.setText("Wait for analysis to finish before closing.")
-
 
 class Window(Q.QWidget):
     def __init__(self, args, calculate):
@@ -195,11 +189,18 @@ class Window(Q.QWidget):
         self.worker.calculate = calculate
         self.worker.done.connect(self.show_result)
         self.worker.finished.connect(lambda: self.set_busy(False))
-        outer = theme.workspace(self)
+        root = theme.workspace(self)
+        self.pages = Q.QTabWidget()
+        self.pages.setDocumentMode(True)
+        root.addWidget(self.pages)
+        self.match_page = Q.QWidget()
+        self.pages.addTab(self.match_page, "Plane Match")
+        outer = theme.workspace(self.match_page)
         top = theme.header(outer, "Plane Finder", "Two-photon image registration")
         layout = theme.body(outer)
         self.inputs, grid = theme.panel(layout, Q.QGridLayout)
         grid.setVerticalSpacing(7)
+        grid.setHorizontalSpacing(12)
         self.snapshot = None
         self.reader = Worker(self)
         self.reader.done.connect(self.received)
@@ -272,17 +273,13 @@ class Window(Q.QWidget):
         self.run.setObjectName("primary")
         grid.addWidget(self.run, 0, 4)
         grid.addWidget(self.field(args.step, "µm/step"), 2, 3)
-        self.geometry_button = Q.QPushButton("Slab Geometry…")
+        self.geometry_button = Q.QPushButton("Analyze slab")
         self.geometry_button.setToolTip(
             "Analyze the Z-stack alone. No reference required."
         )
         self.geometry_button.clicked.connect(self.open_geometry)
         self.geometry_button.setObjectName("secondary")
         grid.addWidget(self.geometry_button, 1, 4)
-        self.recovery_button = Q.QPushButton("ROI Recovery…")
-        self.recovery_button.clicked.connect(self.open_recovery)
-        self.recovery_button.setObjectName("secondary")
-        grid.addWidget(self.recovery_button, 2, 4)
         grid.addWidget(theme.label("Z step"), 2, 2, C.Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(1, 1)
         self.surface, display = theme.panel(layout)
@@ -330,6 +327,128 @@ class Window(Q.QWidget):
         self.use_frame.toggled.connect(self.choose_reference)
         self.mode.setCurrentIndex(int(getattr(args, "connected", False)))
         self.change_mode()
+
+        self.recovery = RecoveryPage(self, Worker)
+        self.pages.addTab(self.recovery, "ROI Recovery")
+        self.recovery.use_match.clicked.connect(self.copy_stack)
+        for field in [self.recovery.path, *self.recovery.fields]:
+            field.textChanged.connect(self.update_stack_button)
+        self.map_page = Q.QWidget()
+        layout = Q.QVBoxLayout(self.map_page)
+        self.map_canvas = FigureCanvasQTAgg(Figure(figsize=(11, 6)))
+        self.map_canvas.setSizePolicy(
+            Q.QSizePolicy.Policy.Ignored, Q.QSizePolicy.Policy.Ignored
+        )
+        self.map_canvas.mpl_connect("button_press_event", self.choose_frame)
+        layout.addWidget(self.map_canvas, 1)
+        layout.addWidget(
+            theme.label(
+                "Click the reference to inspect the nearest acquired frame in Plane Match."
+            )
+        )
+        self.map_index = self.pages.addTab(self.map_page, "Tilt Map")
+        self.pages.setTabEnabled(self.map_index, False)
+        self.map_axes = None
+        self.geometry_tabs = self.analysis_tabs("Slab Geometry")
+        self.optimization_tabs = self.analysis_tabs("Imaging Optimization")
+        self.geometry_tabs.currentChanged.connect(self.update_optimization_tab)
+        self.pages.setTabToolTip(
+            self.map_index, "Run Find plane with Estimate tilt checked."
+        )
+        self.pages.currentChanged.connect(self.switch_page)
+        self.update_optimization_tab()
+
+    def analysis_tabs(self, title):
+        tabs = Q.QTabWidget()
+        tabs.setDocumentMode(True)
+        tabs.setTabsClosable(True)
+        tabs.setElideMode(C.Qt.TextElideMode.ElideMiddle)
+        tabs.tabBar().setExpanding(False)
+        tabs.tabCloseRequested.connect(partial(self.close_analysis, tabs))
+        self.pages.addTab(tabs, title)
+        return tabs
+
+    def update_optimization_tab(self):
+        geometry = self.geometry_tabs.currentWidget()
+        ready = geometry is not None and geometry.result is not None
+        index = self.pages.indexOf(self.optimization_tabs)
+        enabled = ready or bool(self.optimization_tabs.count())
+        self.pages.setTabEnabled(index, enabled)
+        self.pages.setTabToolTip(
+            index,
+            (
+                "Explore the current slab or revisit an open analysis."
+                if enabled
+                else "Complete a Slab Geometry analysis first."
+            ),
+        )
+
+    def update_stack_button(self):
+        page = self.recovery
+        different = [w.text() for w in [page.path, *page.fields]] != [
+            w.text() for w in [self.paths[1], *self.fields[1:]]
+        ]
+        page.use_match.setVisible(bool(self.paths[1].text().strip()) and different)
+
+    def copy_stack(self):
+        self.recovery.path.setText(self.paths[1].text())
+        for dest, src in zip(self.recovery.fields, self.fields[1:]):
+            dest.setText(src.text())
+
+    def switch_page(self, index):
+        page = self.pages.widget(index)
+        if page is self.recovery:
+            if (
+                not page.worker.isRunning()
+                and not page.path.text().strip()
+                and self.paths[1].text().strip()
+            ):
+                self.copy_stack()
+            self.update_stack_button()
+        elif page is self.map_page and self.map_axes is None and self.plot:
+            self.map_axes = draw_map(self.map_canvas.figure, self.plot.r)
+            self.map_canvas.draw_idle()
+        elif page is self.geometry_tabs and not page.count():
+            self.open_geometry()
+        elif page is self.optimization_tabs and not page.count():
+            geometry = self.geometry_tabs.currentWidget()
+            if geometry is not None and geometry.result is not None:
+                self.open_optimization(geometry)
+
+    def close_analysis(self, tabs, index):
+        page = tabs.widget(index)
+        if page.worker.isRunning():
+            tabs.setCurrentIndex(index)
+            page.caption.setText(
+                "Wait for analysis to finish before closing this stack."
+            )
+            return
+        tabs.removeTab(index)
+        page.deleteLater()
+        if not tabs.count():
+            self.pages.setCurrentWidget(
+                self.geometry_tabs
+                if tabs is self.optimization_tabs and self.geometry_tabs.count()
+                else self.match_page
+            )
+        self.update_optimization_tab()
+
+    def open_optimization(self, geometry):
+        tabs = self.optimization_tabs
+        for i in range(tabs.count()):
+            if tabs.widget(i).g is geometry.result:
+                tabs.setCurrentIndex(i)
+                break
+        else:
+            page = OptimizationPage(tabs, Worker, geometry.result, geometry.raw)
+            self.add_analysis(tabs, page, geometry.params[0])
+        self.pages.setCurrentWidget(tabs)
+
+    def add_analysis(self, tabs, page, path):
+        index = tabs.addTab(page, Path(path).name)
+        tabs.setTabToolTip(index, path)
+        tabs.setCurrentIndex(index)
+        self.update_optimization_tab()
 
     def set_busy(self, busy):
         self.inputs.setEnabled(not busy)
@@ -396,6 +515,9 @@ class Window(Q.QWidget):
 
     def invalidate(self):
         if self.plot:
+            self.pages.setTabEnabled(self.map_index, False)
+            self.map_canvas.figure.clear()
+            self.map_axes = None
             self.plot = None
             self.controls.setEnabled(False)
             self.controls.hide()
@@ -457,16 +579,22 @@ class Window(Q.QWidget):
             return
         self.title.show()
         self.stats.show()
-        self.note.setVisible(bool(r.summary["warnings"]))
+        notes = [
+            r.summary.get("holder_guidance", ""),
+            *r.summary["warnings"],
+            review_note(r.summary.get("quality_flags", [])),
+        ]
+        self.note.setVisible(any(notes))
         self.title.setText(headline(r))
         self.stats.setText(details(r))
-        self.note.setText(" ".join(r.summary["warnings"]))
+        self.note.setText(" ".join(filter(None, notes)))
         self.slider.setRange(1, len(r.stack))
         self.oblique.setChecked(False)
         self.oblique.setEnabled(r.plane is not None)
         self.map_button.setEnabled(r.depth_map is not None)
         self.slider.setEnabled(True)
         self.plot = Plot(self.fig, r)
+        self.pages.setTabEnabled(self.map_index, r.depth_map is not None)
         self.controls.show()
         self.controls.setEnabled(True)
         self.reset_frame()
@@ -487,16 +615,13 @@ class Window(Q.QWidget):
             self.plot.select(self.slider.value(), self.oblique.isChecked())
             self.canvas.draw_idle()
 
-    def open_recovery(self):
-        dialog = RecoveryDialog(self, Worker)
-        dialog.exec()
-        dialog.deleteLater()
-
     def open_geometry(self):
+        tabs = self.geometry_tabs
         if not self.paths[1].text().strip():
             self.browse(1)
         path = self.paths[1].text().strip()
         if not path:
+            self.pages.setCurrentWidget(self.match_page)
             return
         try:
             params = (
@@ -507,44 +632,36 @@ class Window(Q.QWidget):
                 ],
             )
         except ValueError:
+            self.pages.setCurrentWidget(self.match_page)
             Q.QMessageBox.warning(
                 self,
                 "Calibration",
                 "Enter numeric pixel and step sizes or leave them blank.",
             )
             return
-        dialog = GeometryDialog(self, params)
-        dialog.exec()
-        dialog.deleteLater()
+        for i in range(tabs.count()):
+            if tabs.widget(i).params == params:
+                tabs.setCurrentIndex(i)
+                break
+        else:
+            page = GeometryPage(tabs, params)
+            page.optimization_requested.connect(lambda: self.open_optimization(page))
+            page.availability_changed.connect(self.update_optimization_tab)
+            self.add_analysis(tabs, page, path)
+        self.pages.setCurrentWidget(tabs)
 
     def open_map(self):
-        dialog = Q.QDialog(self)
-        dialog.setWindowTitle("Plane Finder · Tilt map")
-        layout = Q.QVBoxLayout(dialog)
-        canvas = FigureCanvasQTAgg(Figure(figsize=(11, 6)))
-        layout.addWidget(canvas)
-        layout.addWidget(
-            Q.QLabel(
-                "Click a point on the reference to inspect its nearest acquired frame. Press Esc to close."
-            )
-        )
-        r = self.plot.r
-        ax = draw_map(canvas.figure, r)
+        self.pages.setCurrentWidget(self.map_page)
 
-        def choose(event):
-            if event.inaxes is ax and event.button == 1:
-                self.oblique.setChecked(False)
-                self.slider.setValue(r.frame_at(event.xdata, event.ydata))
-                dialog.accept()
-
-        canvas.mpl_connect("button_press_event", choose)
-        dialog.resize(
-            C.QSize(1100, 645).boundedTo(
-                self.screen().availableGeometry().size() * 0.93
-            )
-        )
-        dialog.exec()
-        dialog.deleteLater()
+    def choose_frame(self, event):
+        if (
+            self.map_axes is not None
+            and event.inaxes is self.map_axes
+            and event.button == 1
+        ):
+            self.oblique.setChecked(False)
+            self.slider.setValue(self.plot.r.frame_at(event.xdata, event.ydata))
+            self.pages.setCurrentWidget(self.match_page)
 
     def write(self):
         folder = Q.QFileDialog.getExistingDirectory(
@@ -559,7 +676,22 @@ class Window(Q.QWidget):
                 Q.QMessageBox.warning(self, "Save failed", str(exc))
 
     def closeEvent(self, event):
+        if self.recovery.worker.isRunning():
+            self.pages.setCurrentWidget(self.recovery)
+            self.recovery.status.setText("Wait for analysis to finish before closing.")
+            event.ignore()
+            return
+        for tabs in (self.geometry_tabs, self.optimization_tabs):
+            for index in range(tabs.count()):
+                page = tabs.widget(index)
+                if page.worker.isRunning():
+                    self.pages.setCurrentWidget(tabs)
+                    tabs.setCurrentWidget(page)
+                    page.caption.setText("Wait for analysis to finish before closing.")
+                    event.ignore()
+                    return
         if self.worker.isRunning() or self.reader.isRunning():
+            self.pages.setCurrentWidget(self.match_page)
             self.note.show()
             self.note.setText("Wait for the operation to finish before closing.")
             event.ignore()

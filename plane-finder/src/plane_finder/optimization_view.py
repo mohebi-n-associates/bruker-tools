@@ -1,5 +1,9 @@
 """Shared interactive and exported views for image acquisition planning."""
 
+from .optimization import quadratic_image, quadratic_surface
+from .plot_style import mark_review
+from .quality import review_note
+
 import json
 import numpy as np
 import tifffile
@@ -42,7 +46,18 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
     ids = info["frames"]
     one = info["single"]
     frames = np.arange(1, len(g.depths) + 1)
-    axes = fig.subplots(2, 2).ravel()
+    axes = fig.subplots(2, 3 if tab == 1 else 2).ravel()
+    flags = scan.summary["quality_flags"]
+    flagged = {f["frame"] for f in flags}
+    if flags and tab in (0, 2, 3, 4):
+        fig.text(
+            0.5,
+            0.012,
+            "▼ " + review_note(flags),
+            ha="center",
+            fontsize=8,
+            color="#b32540",
+        )
     fig.subplots_adjust(
         left=0.085, right=0.955, bottom=0.10, top=0.79, wspace=0.31, hspace=0.54
     )
@@ -50,6 +65,7 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
     def chart(i, title, series):
         ax = axes[i]
         style_axes(ax)
+        mark_review(ax, flags)
         for (label, line), color in zip(series.items(), COLORS[1:]):
             ax.plot(frames, line, color=color, lw=1.6, label=label)
         ax.set_title(title, fontsize=10, weight="bold")
@@ -86,9 +102,11 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
                 ("Best single", f"#{one} · {info['single_coverage']:.1%}"),
                 (
                     "Planned frames",
-                    ", ".join(map(str, ids))
-                    if len(str(ids)) < 19
-                    else f"{len(ids)} · see table",
+                    (
+                        ", ".join(map(str, ids))
+                        if len(str(ids)) < 19
+                        else f"{len(ids)} · see table"
+                    ),
                 ),
                 ("Union coverage", f"{info['coverage']:.1%}"),
                 ("Usable tiles", f"{g.valid.sum()} / 256"),
@@ -99,7 +117,12 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
             "Tiles reaching local threshold (%)",
             {
                 "Acquired": 100 * (g.profiles[:, g.valid] >= info["threshold"]).mean(1),
-                "Virtual": 100 * tilted,
+                "Tilted": 100 * tilted,
+                **(
+                    {"Curved": 100 * np.array(info["quadratic_curve"])}
+                    if info["quadratic_curve"] is not None
+                    else {}
+                ),
             },
         )
         for i in ids:
@@ -118,7 +141,7 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
         axes[3].axis("off")
         rows = [
             [
-                i,
+                f"{i} · Review" if i in flagged else i,
                 f"{z:.2f}",
                 "—" if not j else f"{abs(z - info['z_um'][j - 1]):.2f}",
                 f"{(g.profiles[i - 1, g.valid] >= info['threshold']).mean():.1%}",
@@ -136,45 +159,79 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
         for (r, _), cell in table.get_celld().items():
             cell.set_edgecolor("white")
             cell.set_facecolor("#d7efed" if r == 0 else "#f1f6f8")
+            if r and ids[r - 1] in flagged:
+                cell.set_facecolor("#ffe3e7")
         axes[3].set_title(
             "Stage Z" if s["z_origin"] == "stage" else "Z from first plane",
             size=10,
             weight="bold",
         )
     elif tab == 1:
+        cv = scan.summary["surface_cv_um"]
+
+        def score(key, spots):
+            return f"{info[key+'_coverage']:.1%} · {info[spots+'_spots']} spots"
+
         metrics(
             fig,
             [
-                ("Virtual angle", f"{info['angle_deg']:.2f}°"),
+                ("Flat", score("single", "flat")),
+                ("Tilted", score("virtual", "virtual")),
                 (
-                    "Flat → virtual",
-                    f"{info['single_coverage']:.1%} → {info['virtual_coverage']:.1%}",
+                    "Curved · quadratic",
+                    score("quadratic", "quadratic") if cv else "Unavailable",
                 ),
-                (
-                    "Spots in common area",
-                    f"{info['flat_spots']} → {info['virtual_spots']}",
-                ),
-                ("Residual RMS", f"{s['residual_rms_um']:.2f} µm"),
             ],
         )
         lo, hi = np.percentile(scan.stack[one - 1], [1, 99.8])
         picture(0, f"Acquired · frame {one}", scan.stack[one - 1], vmin=lo, vmax=hi)
         picture(
             1,
-            f"Virtual · center frame {info['virtual_center']}",
+            f"Tilt {info['angle_deg']:.2f}° · center {info['virtual_center']}",
             image,
             vmin=lo,
             vmax=hi,
         )
-        diverging(
-            2, "Midpoint minus plane (µm)", np.where(g.valid, g.mid - g.plane, np.nan)
+        residual = np.where(g.valid, g.mid - g.plane, np.nan)
+        limit = max(0.01, np.nanmax(abs(residual)))
+        if cv:
+            picture(
+                2,
+                f"Curved · center {info['quadratic_center']}",
+                quadratic_image(scan, info),
+                vmin=lo,
+                vmax=hi,
+            )
+            curved = np.where(
+                g.valid,
+                g.mid - quadratic_surface(g.x, g.y, info["quadratic_coefficients"]),
+                np.nan,
+            )
+            limit = max(limit, np.nanmax(abs(curved)))
+            picture(
+                4,
+                "Curved residual (µm)",
+                curved,
+                "RdBu_r",
+                True,
+                vmin=-limit,
+                vmax=limit,
+            )
+        else:
+            axes[2].axis("off")
+            axes[4].axis("off")
+        picture(
+            3,
+            "Fitted plane residual (µm)",
+            residual,
+            "RdBu_r",
+            True,
+            vmin=-limit,
+            vmax=limit,
         )
-        cv = scan.summary["surface_cv_um"]
-        ax = axes[3]
+        ax = axes[5]
         style_axes(ax)
-        ax.set_title(
-            "Held-out RMS error (µm) · lower is better", size=10, weight="bold"
-        )
+        ax.set_title("Held-out RMS error (µm)", size=10, weight="bold")
         if cv:
             bars = ax.bar(["Plane", "Quadratic"], cv, color=COLORS[1:3], width=0.5)
             ax.bar_label(bars, fmt="%.2f", fontsize=9)
@@ -226,9 +283,11 @@ def draw(fig, tab, scan, result, repeat=None, orientation=None):
         )
         chart(
             3,
-            "Pixels at or above ceiling (%)"
-            if ceiling
-            else "Set a ceiling to inspect clipping",
+            (
+                "Pixels at or above ceiling (%)"
+                if ceiling
+                else "Set a ceiling to inspect clipping"
+            ),
             {"Percent": c["ceiling_pct"]},
         )
     elif tab == 4:
@@ -315,6 +374,7 @@ def export(folder, scan, result, repeat=None, orientation=None):
             z_um=g.depths + g.summary["first_z_um"],
             coverage=(g.profiles[:, g.valid] >= info["threshold"]).mean(1),
             virtual_coverage=tilted,
+            quadratic_coverage=info["quadratic_curve"] or np.full_like(tilted, np.nan),
             **scan.curves,
         ),
     )
@@ -333,6 +393,13 @@ def export(folder, scan, result, repeat=None, orientation=None):
         frame=winner,
         residual_um=np.where(g.valid, g.mid - g.plane, np.nan),
     )
+    if info["quadratic_center"] is not None:
+        tiles["quadratic_residual_um"] = np.where(
+            g.valid,
+            g.mid - quadratic_surface(g.x, g.y, info["quadratic_coefficients"]),
+            np.nan,
+        )
+        tifffile.imwrite(folder / "quadratic.tif", quadratic_image(scan, info))
     if repeat:
         tiles.update(change_um=repeat[1], width_change_um=repeat[2])
     csv("tiles.csv", {k: v.ravel() for k, v in tiles.items()})
