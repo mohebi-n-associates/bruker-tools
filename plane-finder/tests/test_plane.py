@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import cv2
@@ -36,6 +37,39 @@ class PlaneTests(unittest.TestCase):
         self.assertEqual(read_input(self.folder / "report/best.ome.tif")[1], 1)
         with self.assertRaises(FileExistsError):
             export(result, self.folder / "report")
+
+    def test_rotation_trims_edges_and_preserves_coordinates(self):
+        # Force a known ECC result to isolate the edge handling from the optimizer.
+        ref = self.vol[9]
+        for angle, shift in [(2.4, (0, 0)), (-2.4, (10, 12))]:
+            rot = cv2.getRotationMatrix2D((0, 0), angle, 1).astype("f")
+            rot[:, 2] = shift
+            with patch("plane_finder.match.cv.findTransformECC", return_value=(1, rot)):
+                result = match(ref, 1, self.vol, 1, np.arange(25), False)
+            x, y = result.origin
+            h, w = result.ref.shape
+            self.assertLess(h * w, 118 * 134)
+            self.assertEqual(result.summary["crop_xy"], [x, y])
+            self.assertEqual(result.summary["crop_wh"], [w, h])
+            np.testing.assert_array_equal(result.ref, ref[y : y + h, x : x + w])
+            corners = np.array([[0, w - 1, 0, w - 1], [0, 0, h - 1, h - 1], [1] * 4])
+            mapped = result.matrix @ corners
+            np.testing.assert_allclose(
+                mapped, rot @ (corners + np.array([[x - 5], [y - 5], [0]])), atol=1e-5
+            )
+            self.assertTrue((mapped >= 2).all())
+            self.assertTrue((mapped < [[142], [126]]).all())
+
+    def test_reject_unusable_rotation(self):
+        for rot in [
+            cv2.getRotationMatrix2D((67, 59), 10, 1),
+            np.float32([[1, 0, 80], [0, 1, 5]]),
+        ]:
+            with patch("plane_finder.match.cv.findTransformECC", return_value=(1, rot)):
+                result = match(self.vol[9], 1, self.vol, 1, np.arange(25), False)
+            self.assertIn("Translation only", result.summary["warnings"][0])
+            self.assertEqual(result.origin, (5, 5))
+            self.assertEqual(result.summary["intensity_frame"], 10)
 
     def test_oblique_reverse_z(self):
         y, x = np.indices(self.vol.shape[1:])

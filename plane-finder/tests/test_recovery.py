@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import tifffile
@@ -117,6 +118,43 @@ class TestRecovery(unittest.TestCase):
             ((8, 4, 0), 6),
         )
 
+    def test_scale_priority(self):
+        np.savez(self.p / "stable_images.npz", mean=self.mean)
+        np.save(self.p / "ops.npy", {"pixel_size_um": 1.3})
+        notes = self.p / "registration_notes.json"
+        notes.write_text('{"um_per_px":1.2}')
+        ref = suite2p(self.p)
+        self.assertEqual((ref.pixel_um, ref.scale_source), (1.2, notes.name))
+        notes.write_text('{"um_per_px":-1}')
+        ref = suite2p(self.p)
+        self.assertEqual(ref.pixel_um, 1.3)
+        self.assertIn("ops.npy", ref.scale_source)
+        self.assertEqual(suite2p(self.p, 1.4).pixel_um, 1.4)
+
+    def test_acquisition_scale(self):
+        raw = self.p / "raw"
+        raw.mkdir()
+        np.save(self.p / "ops.npy", {"meanImg": self.mean, "data_path": [str(raw)]})
+        xml = """<PVScan><PVStateShard>
+        <PVStateValue key="pixelsPerLine" value="96"/>
+        <PVStateValue key="micronsPerPixel">
+        <IndexedValue index="XAxis" value="1.25"/>
+        <IndexedValue index="YAxis" value="1.25"/>
+        </PVStateValue></PVStateShard><Sequence type="TSeries"/></PVScan>"""
+        (raw / "movie.xml").write_text(xml)
+        other = raw / "other.xml"
+        other.write_text(xml.replace("TSeries", "ZSeries").replace("1.25", "2"))
+        ref = suite2p(self.p)
+        self.assertEqual((ref.pixel_um, ref.scale_source), (1.25, "movie.xml"))
+        for bad in (
+            xml.replace("1.25", "2"),
+            xml.replace("96", "192"),
+            xml.replace("1.25", "2", 1),
+        ):
+            other.write_text(bad)
+            with self.assertRaises(ValueError):
+                suite2p(self.p)
+
     def test_invalid_reference(self):
         with self.assertRaises(ValueError):
             suite2p(self.p)
@@ -146,6 +184,34 @@ class TestRecovery(unittest.TestCase):
             analyze,
         )
         win = RecoveryDialog(main, Worker)
+        notes = self.p / "registration_notes.json"
+        notes.write_text('{"um_per_px":1.2}')
+        with (
+            patch.object(
+                Q.QFileDialog, "getExistingDirectory", return_value=str(self.p)
+            ),
+            patch.object(
+                Q.QMessageBox, "question", return_value=Q.QMessageBox.StandardButton.Yes
+            ),
+            patch.object(
+                Q.QInputDialog, "getDouble", return_value=(1.5, True)
+            ) as prompt,
+        ):
+            win.import_folder()
+            self.assertTrue(win.worker.wait(5000))
+            app.processEvents()
+            prompt.assert_not_called()
+            self.assertIn("1.2 µm/px", win.source.text())
+            self.assertIn(notes.name, win.source.text())
+            notes.unlink()
+            win.import_folder()
+            self.assertTrue(win.worker.wait(5000))
+            app.processEvents()
+            prompt.assert_called_once()
+            self.assertTrue(win.worker.wait(5000))
+            app.processEvents()
+            self.assertEqual(win.ref.pixel_um, 1.5)
+            self.assertIn("Manual", win.source.text())
         save_reference(self.ref, self.p / "saved")
         win.submit(load_reference, (self.p / "saved/reference.npz",))
         self.assertTrue(win.worker.wait(5000))

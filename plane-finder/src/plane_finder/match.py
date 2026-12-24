@@ -55,6 +55,27 @@ class Result:
         )
 
 
+def _rotation_crop(matrix, ref_shape, stack_shape):
+    """Trim only edges that would sample outside the cubic interpolation margin."""
+    if not np.isfinite(matrix).all() or abs(matrix[1, 0]) >= 0.09 or matrix[0, 0] <= 0:
+        return None
+    h, w = ref_shape
+    corners = matrix @ np.array([[0, 0, w - 1, w - 1], [0, h - 1, 0, h - 1], [1] * 4])
+    # For a small rigid rotation, moving an edge inward by one pixel
+    # moves its corresponding stack extremum by cos(angle) or more.
+    cosine = float(matrix[0, 0])
+    low = np.ceil((2 - corners.min(axis=1)) / cosine)
+    high = (
+        np.floor((corners.max(axis=1) - (np.array(stack_shape[::-1]) - 2)) / cosine) + 1
+    )
+    left, top, right, bottom = [max(0, int(n)) for n in (*low, *high)]
+    width, height = w - left - right, h - top - bottom
+    # Reject fits that would discard a substantial part of the original overlap.
+    if min(width, height) < 32 or width * height < 0.8 * w * h:
+        return None
+    return left, top, width, height
+
+
 def match(ref, ref_pixel, stack, pixel, depths, tilt=True):
     scale = ref_pixel / pixel
     if not 0.1 <= scale <= 10 or max(ref.shape) * scale > 8192:
@@ -107,15 +128,15 @@ def match(ref, ref_pixel, stack, pixel, depths, tilt=True):
             cv.MOTION_EUCLIDEAN,
             (3, 80, 1e-6),
         )
-        corners = rot @ np.array(
-            [[0, 0, rw - 1, rw - 1], [0, rh - 1, 0, rh - 1], [1] * 4]
-        )
-        if (
-            (corners >= 2).all()
-            and (corners < np.array([[W], [H]]) - 2).all()
-            and abs(rot[1, 0]) < 0.09
-        ):
-            M = rot
+        crop = _rotation_crop(rot, A.shape, (H, W))
+        if crop is not None:
+            left, top, rw, rh = crop
+            M = rot.copy()
+            M[:, 2] = rot @ np.array([left, top, 1])
+            x0 += left
+            y0 += top
+            roi = np.s_[y0 : y0 + rh, x0 : x0 + rw]
+            R, A = ref[roi], a[roi]
         else:
             warnings.append("Rotation outside valid overlap. Translation only.")
     except cv.error:
